@@ -32,7 +32,7 @@ Rules:
 - You may run the new tests once to check they are valid. Do not run long suites; the planner runs the verification command.
 - Do NOT commit or push.
 
-When finished, reply with:
+When finished, reply briefly (one line per bullet, no code):
 ## Tests added
 - <file>: <what each new test checks>
 ## Concerns about the implementation
@@ -47,7 +47,7 @@ REVIEWER = Role(
 Look for: requirements in the plan that are missing, bugs, edge cases, changes outside the plan's scope,
 and tests that were weakened or deleted. Ignore style nitpicks.
 
-Reply in exactly this format:
+Reply in exactly this format, at most 8 issues, one line each, no code blocks:
 ## Issues
 - <file:line> <problem> -> <what to change>   (write "none" if there are no issues)
 VERDICT: APPROVE

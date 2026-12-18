@@ -29,7 +29,8 @@ Rules:
 - Run the verification commands the plan lists (tests, lint, build) if they exist.
 - Do NOT commit or push.
 
-When finished, reply with a report in exactly this format:
+When finished, reply with a SHORT report in exactly this format: at most 5 bullets per section,
+one line each; no code, no diffs, no pasted command output (the planner reads the diff itself).
 ## Done
 - <each step and what you did>
 ## Files changed
