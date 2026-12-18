@@ -111,6 +111,10 @@ def test_fixes_after_feedback_in_same_session(repo, monkeypatch):
     assert out["status"] == "passed"
     assert len(out["rounds"]) == 2 and out["codex_calls"] == 5
     assert fake.calls[3] == ("implementer", "workspace-write", "implementer-session")
+    # Báo cáo reviewer chỉ nằm trong steps, rounds chỉ trỏ tới nó.
+    review = out["rounds"][0]["review"]
+    assert "report" not in review and review["approved"] is False
+    assert out["steps"][review["step"]]["role"] == "reviewer"
 
 
 def test_stops_when_implementer_changes_nothing(repo, monkeypatch):
