@@ -17,13 +17,13 @@ def check_dir(working_dir: str) -> Path:
     return path
 
 
-def save_log(cwd: Path, kind: str, content: str) -> str:
+def save_log(cwd: Path, kind: str, content: str, ext: str = "md") -> str:
     log_dir = cwd / LOG_DIR_NAME
     log_dir.mkdir(exist_ok=True)
     gitignore = log_dir / ".gitignore"
     if not gitignore.exists():
         gitignore.write_text("*\n", encoding="utf-8")
-    name = f"{datetime.now():%Y%m%d-%H%M%S}-{kind}.md"
+    name = f"{datetime.now():%Y%m%d-%H%M%S}-{kind}.{ext}"
     (log_dir / name).write_text(content, encoding="utf-8")
     return str(log_dir / name)
 

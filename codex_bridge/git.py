@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from pathlib import Path, PurePosixPath
 
 from .process import run
@@ -58,3 +60,29 @@ async def git_diff(cwd: Path, max_chars: int) -> dict:
     if len(kept) != len(files):
         result["ignored_junk_files"] = len(files) - len(kept)
     return result
+
+
+async def changed_paths(cwd: Path) -> list[str]:
+    """File đã đổi so với HEAD + file mới chưa track, bỏ file rác."""
+    if not await is_git_repo(cwd):
+        return []
+    q = ["git", "-c", "core.quotepath=off"]  # giữ nguyên tên file có dấu tiếng Việt
+    _, names, _ = await run([*q, "diff", *await _diff_base(cwd), "--name-only"], cwd)
+    _, untracked, _ = await run([*q, "ls-files", "--others", "--exclude-standard"], cwd)
+    paths = dict.fromkeys(names.strip().splitlines() + untracked.strip().splitlines())
+    return [p for p in paths if p and not _is_junk(p)]
+
+
+def file_hashes(cwd: Path, paths: list[str]) -> dict[str, str]:
+    """Hash nội dung từng file (file đã bị xoá có hash rỗng) để biết ai sửa file nào."""
+    out = {}
+    for p in paths:
+        f = cwd / p
+        out[p] = hashlib.sha1(f.read_bytes()).hexdigest() if f.is_file() else ""
+    return out
+
+
+async def fingerprint(cwd: Path) -> str:
+    """Dấu vân tay của toàn bộ thay đổi hiện tại: giống nhau nghĩa là không có gì mới."""
+    paths = await changed_paths(cwd)
+    return hashlib.sha1(json.dumps(file_hashes(cwd, sorted(paths))).encode()).hexdigest()

@@ -5,8 +5,9 @@ from __future__ import annotations
 from typing import Literal
 
 from .codex import codex_exec
-from .config import DEFAULT_TIMEOUT, PLAN_HEADER
+from .config import DEFAULT_TIMEOUT, PLAN_HEADER, TEAM_MAX_CODEX_CALLS, TEAM_MAX_ROUNDS
 from .git import git_diff, git_summary
+from .team import run_team
 from .workspace import check_dir, list_logs, save_log
 
 
@@ -68,4 +69,50 @@ async def codex_history(working_dir: str, limit: int = 10) -> list[dict]:
     return list_logs(check_dir(working_dir), limit)
 
 
-ALL_TOOLS = [codex_run_plan, codex_followup, codex_review_changes, codex_history]
+async def codex_run_team(
+    goal: str,
+    plan: str,
+    working_dir: str,
+    verify_cmd: str,
+    quick_verify_cmd: str | None = None,
+    write_tests: bool = True,
+    review: bool = True,
+    max_rounds: int = TEAM_MAX_ROUNDS,
+    max_codex_calls: int = TEAM_MAX_CODEX_CALLS,
+    model: str | None = None,
+    timeout_sec: int = DEFAULT_TIMEOUT,
+) -> dict:
+    """Giao một mục tiêu cho NHÓM Codex chia vai và tự lặp tới khi đạt, có giới hạn.
+
+    Luồng: implementer làm theo plan -> tester viết test (nếu write_tests) -> server chạy
+    `verify_cmd` -> reviewer đọc diff (nếu review, chỉ đọc) -> chưa đạt thì implementer sửa
+    trong cùng phiên, lặp tối đa `max_rounds` vòng và `max_codex_calls` lượt Codex.
+
+    `verify_cmd` là MỘT lệnh bất kỳ, exit code 0 = đạt, ví dụ "pytest -q", "npm test",
+    "python scripts/check_video.py". Không qua shell (không &&, |); chương trình phải nằm trong
+    CODEX_VERIFY_ALLOW. Server tự chạy lệnh này nên không tốn lượt Codex.
+    `quick_verify_cmd` (tuỳ chọn): lệnh nhanh dùng mỗi vòng, ví dụ chỉ chạy test liên quan;
+    khi đạt, `verify_cmd` đầy đủ được chạy một lần ở cuối.
+
+    `status` cho biết vì sao dừng: passed | max_rounds_reached | stuck_no_changes |
+    stuck_same_failure | tester_touched_source | verify_timeout | final_verify_failed |
+    codex_budget_exhausted | time_budget_exhausted | <role>_failed | no_session_id.
+    Luôn tự xem lại `rounds` và diff trước khi báo người dùng; dù status là passed cũng vậy.
+    """
+    cwd = check_dir(working_dir)
+    return await run_team(
+        goal,
+        plan,
+        cwd,
+        verify_cmd,
+        quick_verify_cmd=quick_verify_cmd,
+        write_tests=write_tests,
+        review=review,
+        max_rounds=max(1, max_rounds),
+        max_codex_calls=max(1, max_codex_calls),
+        model=model,
+        timeout_sec=timeout_sec,
+    )
+
+
+ALL_TOOLS = [codex_run_plan, codex_followup, codex_review_changes, codex_history, codex_run_team]

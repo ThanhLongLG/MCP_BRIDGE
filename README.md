@@ -21,6 +21,7 @@ Bạn ──► Claude: đọc code, chia việc, viết plan
 | `codex_followup(session_id, message, working_dir, model)` | Nhắn tiếp trong cùng phiên Codex (`codex exec resume`); truyền lại `model` nếu lần đầu có chọn |
 | `codex_review_changes(working_dir)` | Lấy `git diff HEAD` (kể cả thay đổi đã stage) + file mới để Claude review, bỏ qua file rác như `__pycache__/` |
 | `codex_history(working_dir)` | Xem lại các plan/báo cáo đã lưu |
+| `codex_run_team(goal, plan, working_dir, verify_cmd, ...)` | Giao cho **nhóm Codex chia vai** và tự lặp tới khi đạt (xem bên dưới) |
 | Prompt `plan_for_codex` | Quy trình mẫu: lập plan → giao → review → sửa |
 
 Mọi plan và báo cáo được lưu vào `<dự án>/.codex-bridge/` (đã tự gitignore).
@@ -66,6 +67,9 @@ Mọi plan và báo cáo được lưu vào `<dự án>/.codex-bridge/` (đã t�
 | `CODEX_MODEL` | Model mặc định cho Codex |
 | `CODEX_ALLOWED_ROOTS` | Chỉ cho Codex làm việc trong các thư mục này (cách nhau bằng `;`) — **nên đặt** |
 | `CODEX_TIMEOUT_SEC` | Thời gian tối đa mỗi lần chạy, mặc định 1800 |
+| `CODEX_VERIFY_TIMEOUT_SEC` | Thời gian tối đa cho một lần chạy lệnh kiểm tra của `codex_run_team`, mặc định 300 |
+| `CODEX_VERIFY_ALLOW` | Chương trình được dùng làm lệnh kiểm tra, cách nhau bằng dấu phẩy. Mặc định: `pytest,python,python3,py,npm,npx,node,pnpm,yarn,ffprobe,make,cargo,go,dotnet,mvn,gradle` |
+| `CODEX_TEAM_MAX_SEC` | Ngân sách thời gian cho cả một lần chạy nhóm, mặc định 3600 |
 
 ## Cách dùng
 
@@ -74,6 +78,20 @@ Trong Claude Code, tại thư mục dự án:
 > Thêm chức năng xuất báo cáo tồn kho ra CSV. Bạn lập kế hoạch rồi giao cho Codex làm qua codex-bridge, review xong thì báo mình.
 
 Hoặc dùng prompt có sẵn: gõ `/` rồi chọn `plan_for_codex`.
+
+### Nhóm Codex chia vai: `codex_run_team`
+
+```
+implementer làm theo plan ─► tester viết test ─► server chạy verify_cmd ─► reviewer đọc diff
+        ▲                                                                       │
+        └──────── chưa đạt: sửa trong cùng phiên (tối đa max_rounds vòng) ◄─────┘
+```
+
+- **implementer** (`workspace-write`): làm theo plan. **tester** (`workspace-write`): chỉ được viết file test, tối đa 10 test; đụng file nguồn là dừng. **reviewer** (`read-only`): đọc diff, kết thúc bằng `VERDICT: APPROVE` hoặc `VERDICT: CHANGES_REQUESTED`.
+- `verify_cmd` là **một lệnh bất kỳ**, exit code 0 là đạt: `pytest -q`, `npm test`, `python scripts/check_video.py`... Server tự chạy lệnh này (không qua shell, không tốn lượt Codex), chỉ trả 60 dòng cuối; log đầy đủ ở `.codex-bridge/*-verify-*.log`.
+- `quick_verify_cmd` (tuỳ chọn): lệnh nhanh cho mỗi vòng; đạt rồi mới chạy `verify_cmd` đầy đủ một lần.
+- Tự dừng khi: đạt, hết `max_rounds` (3), hết `max_codex_calls` (8), quá giờ, implementer không đổi gì, hoặc lỗi lặp lại y hệt. Lý do nằm ở trường `status`.
+- Mỗi vòng tốn tối đa 2 lượt Codex (reviewer + implementer sửa). Tắt `write_tests` / `review` để tiết kiệm.
 
 Để Claude luôn làm theo quy trình này, chép đoạn trong `CLAUDE.md.example` vào `CLAUDE.md` của dự án.
 
@@ -85,14 +103,20 @@ codex_bridge/
   config.py               biến môi trường (CODEX_*), PLAN_HEADER
   workspace.py            kiểm tra thư mục, ghi/đọc log trong .codex-bridge/
   process.py              chạy tiến trình con có stdin + timeout
-  git.py                  git status / diff (chỉ đọc)
+  git.py                  git status / diff (chỉ đọc), dấu vân tay thay đổi
   codex.py                gọi `codex exec`, đọc JSONL  ← phần duy nhất phụ thuộc Codex
-  tools.py                4 tool MCP, chỉ ghép các phần trên
+  roles.py                các vai (implementer, tester, reviewer): lời dặn + sandbox
+  verify.py               chạy lệnh kiểm tra bất kỳ, rút gọn output
+  team.py                 vòng lặp nhiều vai và các rào chắn
+  tools.py                5 tool MCP, chỉ ghép các phần trên
+tests/                    test bằng Codex giả (không tốn hạn mức)
   prompts.py              prompt plan_for_codex
   app.py                  tạo FastMCP, đăng ký tool + prompt
 ```
 
-Muốn thêm một agent khác (ví dụ Gemini CLI): viết thêm một file cạnh `codex.py`, rồi gọi nó trong `tools.py`.
+Chạy test: `.venv\Scripts\pip install -r requirements-dev.txt` rồi `.venv\Scripts\python -m pytest -q`.
+
+Muốn thêm một vai mới: thêm một `Role` vào `roles.py`. Muốn thêm một agent khác (ví dụ Gemini CLI): viết thêm một file cạnh `codex.py`, rồi gọi nó trong `tools.py`.
 
 ## Lưu ý an toàn
 

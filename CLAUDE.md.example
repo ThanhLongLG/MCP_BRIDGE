@@ -11,4 +11,5 @@ Với việc sửa/viết code từ 2 file trở lên, Claude đóng vai **ngư�
 3. Gọi `codex_run_plan` cho từng plan, theo thứ tự.
 4. Gọi `codex_review_changes` và đối chiếu diff với plan.
 5. Sai hoặc Codex có câu hỏi → `codex_followup` (tối đa 2 lần), sau đó hỏi người dùng.
+   Việc có lệnh kiểm tra rõ ràng (test, build) và muốn tự lặp tới khi đạt: dùng `codex_run_team` với `verify_cmd`, rồi vẫn tự xem `rounds` và diff trước khi báo.
 6. Tóm tắt cho người dùng bằng tiếng Việt: đã làm gì, file nào đổi, còn gì cần làm.
