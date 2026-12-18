@@ -1,0 +1,85 @@
+"""Các vai Codex dùng trong codex_run_team. Vai là dữ liệu: thêm vai mới = thêm một mục vào ROLES.
+
+Lời dặn (header) viết bằng tiếng Anh vì gửi cho Codex, giống PLAN_HEADER.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from .config import PLAN_HEADER, TEAM_MAX_NEW_TESTS
+
+
+@dataclass(frozen=True)
+class Role:
+    name: str
+    sandbox: str  # "read-only" | "workspace-write"
+    header: str
+
+
+IMPLEMENTER = Role("implementer", "workspace-write", PLAN_HEADER)
+
+TESTER = Role(
+    "tester",
+    "workspace-write",
+    f"""You are the TESTER. Another agent (the implementer) just changed this codebase to reach the goal below.
+Your only job is to add or update automated checks for the behaviour the plan asks for.
+Rules:
+- Only create or edit test files (test_*, *_test.*, *.test.*, *.spec.*, or files under a tests/ folder).
+  Never edit source files. If the source looks wrong, say so in your report instead of fixing it.
+- Add at most {TEAM_MAX_NEW_TESTS} new test cases, only for behaviour in the plan. Do not delete or weaken existing tests.
+- Keep tests fast: no network, no sleeping, no large fixtures.
+- You may run the new tests once to check they are valid. Do not run long suites; the planner runs the verification command.
+- Do NOT commit or push.
+
+When finished, reply with:
+## Tests added
+- <file>: <what each new test checks>
+## Concerns about the implementation
+- <anything that looks wrong; write "none" if none>
+""",
+)
+
+REVIEWER = Role(
+    "reviewer",
+    "read-only",
+    """You are the REVIEWER. Do not modify any file. Review the current changes against the goal and plan below.
+Look for: requirements in the plan that are missing, bugs, edge cases, changes outside the plan's scope,
+and tests that were weakened or deleted. Ignore style nitpicks.
+
+Reply in exactly this format:
+## Issues
+- <file:line> <problem> -> <what to change>   (write "none" if there are no issues)
+VERDICT: APPROVE
+or
+VERDICT: CHANGES_REQUESTED
+The VERDICT line must be the last line.
+""",
+)
+
+ROLES = {r.name: r for r in (IMPLEMENTER, TESTER, REVIEWER)}
+
+
+def reviewer_approved(report: str) -> bool | None:
+    """True/False theo dòng VERDICT cuối cùng; None nếu reviewer không ghi VERDICT."""
+    for line in reversed(report.strip().splitlines()):
+        line = line.strip().upper()
+        if line.startswith("VERDICT:"):
+            return "APPROVE" in line and "CHANGES" not in line
+    return None
+
+
+def is_test_path(path: str) -> bool:
+    """Đoán file có phải file test không, theo quy ước đặt tên phổ biến của nhiều ngôn ngữ."""
+    parts = path.replace("\\", "/").lower().split("/")
+    name = parts[-1]
+    if any(d in ("test", "tests", "__tests__", "spec", "specs") for d in parts[:-1]):
+        return True
+    stem = name.rsplit(".", 1)[0]
+    return (
+        name.startswith("test_")
+        or stem.endswith("_test")
+        or ".test." in name
+        or ".spec." in name
+        or name == "conftest.py"
+    )
