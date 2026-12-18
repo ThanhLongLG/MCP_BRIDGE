@@ -41,16 +41,18 @@ async def codex_followup(
     message: str,
     working_dir: str,
     sandbox: Literal["read-only", "workspace-write"] = "workspace-write",
+    model: str | None = None,
     timeout_sec: int = DEFAULT_TIMEOUT,
 ) -> dict:
     """Gửi phản hồi/chỉnh sửa tiếp cho Codex trong CÙNG phiên (Codex nhớ ngữ cảnh trước đó).
 
     Dùng sau khi review diff: nêu cụ thể chỗ sai (file, dòng, lý do) và việc cần sửa,
     hoặc trả lời câu hỏi trong mục "Problems / questions for the planner" của báo cáo.
+    Nếu codex_run_plan đã chọn `model`, truyền lại cùng model để Codex không đổi model giữa chừng.
     """
     cwd = check_dir(working_dir)
     save_log(cwd, "followup", message)
-    result = await codex_exec(message, cwd, sandbox, None, timeout_sec, resume_session=session_id)
+    result = await codex_exec(message, cwd, sandbox, model, timeout_sec, resume_session=session_id)
     result["report_log"] = save_log(cwd, "report", result["codex_report"])
     result.update(await git_summary(cwd))
     return result
