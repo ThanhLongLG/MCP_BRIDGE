@@ -19,15 +19,17 @@ Bạn ──► Claude: đọc code, chia việc, viết plan
 |---|---|
 | `codex_run_plan(plan, working_dir, sandbox, model)` | Gửi plan cho Codex (`codex exec`), chờ xong, trả về báo cáo + `session_id` + file đã đổi |
 | `codex_followup(session_id, message, working_dir, model)` | Nhắn tiếp trong cùng phiên Codex (`codex exec resume`); truyền lại `model` nếu lần đầu có chọn |
-| `codex_review_changes(working_dir)` | Lấy `git diff HEAD` (kể cả thay đổi đã stage) + file mới để Claude review, bỏ qua file rác như `__pycache__/` |
+| `codex_review_changes(working_dir, paths)` | Lấy `git diff HEAD` (kể cả thay đổi đã stage) + file mới để Claude review, bỏ qua file rác như `__pycache__/`. Diff dài quá thì chỉ trả thống kê; xem tiếp từng file bằng `paths` |
 | `codex_history(working_dir)` | Xem lại các plan/báo cáo đã lưu |
 | `codex_run_team(goal, plan, working_dir, verify_cmd, ...)` | Giao cho **nhóm Codex chia vai** và tự lặp tới khi đạt (xem bên dưới) |
 | `codex_run_parallel(tasks, working_dir, max_parallel)` | Chạy **nhiều việc độc lập cùng lúc**, mỗi việc một git worktree + nhánh `codex/<tên>` |
-| `codex_review_branch(working_dir, branch)` | Diff của một nhánh `codex/*` so với HEAD, như xem một PR |
+| `codex_review_branch(working_dir, branch, paths)` | Diff của một nhánh `codex/*` so với HEAD, như xem một PR (dài quá thì giống trên) |
 | `codex_worktree_cleanup(working_dir, names, force)` | Gỡ các worktree `codex/*` (giữ nhánh) |
 | Prompt `plan_for_codex` | Quy trình mẫu: lập plan → giao → review → sửa |
 
 Mọi plan và báo cáo được lưu vào `<dự án>/.codex-bridge/` (đã tự gitignore).
+
+**Tiết kiệm ngữ cảnh của Claude:** Codex được dặn báo cáo ngắn (mỗi mục tối đa 5 dòng, không dán code). Báo cáo trả về cho Claude tối đa 2.000 ký tự: dài hơn thì bỏ khúc giữa, giữ phần đầu và phần cuối (nơi có câu hỏi cho người lập plan và dòng `VERDICT`); bản đầy đủ ở `report_log`. Diff quá 12.000 ký tự thì chỉ trả `diff_stat`.
 
 ## Cài đặt
 

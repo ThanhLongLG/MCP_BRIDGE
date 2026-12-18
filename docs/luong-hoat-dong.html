@@ -146,7 +146,7 @@ const S=[
 {t:"2. Giao việc",d:"Claude gọi tool codex_run_plan. Server kiểm tra thư mục, lưu plan ra file, ghép PLAN_HEADER vào đầu rồi chạy codex exec, đưa prompt qua stdin.",l:["check_dir chặn thư mục ngoài CODEX_ALLOWED_ROOTS","PLAN_HEADER dặn Codex: làm đúng plan, không commit/push, báo cáo đúng 4 mục"]},
 {t:"3. Codex làm",d:"Codex chạy như một tiến trình con trong thư mục dự án, sandbox workspace-write: chỉ được sửa file trong dự án. Claude đứng chờ trong lúc này, tối đa 1800 giây.",l:["stdout là JSONL, mỗi dòng một sự kiện","Báo cáo cuối được ghi ra file tạm qua cờ -o"]},
 {t:"4. Trả kết quả",d:"Server lấy session_id từ sự kiện thread.started, đọc báo cáo, lưu báo cáo vào .codex-bridge, chạy git status và git diff --stat rồi trả hết cho Claude.",l:["session_id là chìa khoá để nhắn tiếp đúng phiên","Hết giờ thì tiến trình bị kill, exit_code = -1"]},
-{t:"5. Review",d:"Claude gọi codex_review_changes để lấy git diff và danh sách file mới chưa track, rồi đối chiếu với plan.",l:["Không phải git repo thì chỉ nhận ghi chú, Claude phải tự đọc file","Diff dài hơn max_chars bị cắt, có cờ truncated"]},
+{t:"5. Review",d:"Claude gọi codex_review_changes để lấy git diff và danh sách file mới chưa track, rồi đối chiếu với plan.",l:["Không phải git repo thì chỉ nhận ghi chú, Claude phải tự đọc file","Diff dài hơn max_chars (mặc định 12.000 ký tự) thì chỉ trả diff_stat; Claude xem tiếp từng file bằng paths"]},
 {t:"6. Sửa lại (vòng lặp)",d:"Nếu sai hoặc Codex có câu hỏi, Claude gọi codex_followup với session_id. Server chạy codex exec resume, Codex nhớ ngữ cảnh cũ. Quy trình khuyên tối đa 2 lần, sau đó hỏi bạn.",l:["Tin nhắn followup cũng được lưu vào .codex-bridge","Sau mỗi lần sửa có thể review lại (quay về bước 5)"]},
 {t:"7. Báo bạn",d:"Claude tóm tắt: đã làm gì, file nào đổi, còn gì chưa xong. Toàn bộ plan và báo cáo vẫn nằm trong .codex-bridge để bạn xem lại hoặc gọi codex_history.",l:["Thư mục .codex-bridge tự có .gitignore chứa *, nên không lẫn vào commit"]}
 ];
@@ -187,7 +187,7 @@ document.getElementById('chain').innerHTML=C.map(([a,b])=>`<div><b>${a}</b><span
 const T=[
 ["codex_run_plan","plan, working_dir, sandbox, model, timeout_sec","Lưu plan, chạy codex exec, lưu báo cáo, git status","exit_code, session_id, codex_report, errors, file đổi, đường dẫn log"],
 ["codex_followup","session_id, message, working_dir, model","Chạy codex exec resume trong cùng phiên","Giống trên (không có plan_log)"],
-["codex_review_changes","working_dir, max_chars","git diff HEAD và git ls-files --others, lọc file rác","diff, truncated, untracked_files, ignored_junk_files"],
+["codex_review_changes","working_dir, paths, max_chars","git diff HEAD và git ls-files --others, lọc file rác","diff (hoặc null + diff_stat nếu quá dài), truncated, untracked_files, ignored_junk_files"],
 ["codex_history","working_dir, limit","Đọc các file .md mới nhất trong .codex-bridge","Tên file + 500 ký tự đầu"],
 ["plan_for_codex (prompt)","task, working_dir","Sinh sẵn đoạn hướng dẫn 6 bước","Văn bản prompt để Claude làm theo"]
 ];
