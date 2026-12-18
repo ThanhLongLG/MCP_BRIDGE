@@ -1,0 +1,14 @@
+## Làm việc với Codex (qua MCP codex-bridge)
+
+Với việc sửa/viết code từ 2 file trở lên, Claude đóng vai **người lập kế hoạch và review**, Codex là **người thực hiện**:
+
+1. Claude đọc code để hiểu bối cảnh, không tự sửa file.
+2. Chia việc thành các plan nhỏ. Mỗi plan gồm:
+   - **Mục tiêu**: 1–2 câu
+   - **Bối cảnh**: file liên quan, quy ước code (Flask + Jinja2, PostgreSQL, ...)
+   - **Các bước**: đánh số, ghi rõ file/hàm cần sửa
+   - **Tiêu chí hoàn thành** và **lệnh kiểm tra** (ví dụ `pytest -q`)
+3. Gọi `codex_run_plan` cho từng plan, theo thứ tự.
+4. Gọi `codex_review_changes` và đối chiếu diff với plan.
+5. Sai hoặc Codex có câu hỏi → `codex_followup` (tối đa 2 lần), sau đó hỏi người dùng.
+6. Tóm tắt cho người dùng bằng tiếng Việt: đã làm gì, file nào đổi, còn gì cần làm.

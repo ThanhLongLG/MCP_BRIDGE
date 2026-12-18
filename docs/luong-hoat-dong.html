@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Luồng codex-bridge</title>
+<meta name="claude:search" content="Trang giải thích luồng hoạt động của codex-bridge, một MCP server Python cho Claude lập kế hoạch và giao việc cho Codex CLI. Có sơ đồ tuần tự tương tác chia theo bước, phần mổ xẻ bên trong tool codex_run_plan, bảng các tool và danh sách những thứ cần cài. Giống sơ đồ sequence diagram kèm checklist cài đặt.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#04140d);--ink:light-dark(#111,#e9f4ee);--em:#00a86b;--emi:light-dark(#00804f,#3fd69a);--pink:light-dark(#ffd6e0,#4a2230);--pinki:light-dark(#111,#ffe3ea);--line:light-dark(#d8ddd9,#1f3a2e);--soft:light-dark(#f3f7f5,#0a2018)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Schibsted Grotesk",system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,56px);padding-inline:max(5vw,16px)}
+.in{max-width:1240px;margin:0 auto}
+h1{font-weight:800;font-size:clamp(32px,5vw,50px);line-height:1.05;margin:0 0 12px}
+h2{font-weight:800;font-size:clamp(24px,3vw,32px);line-height:1.1;margin:0 0 14px}
+h3{margin:0 0 6px;font-size:18px}
+p{max-width:70ch;margin:0 0 12px}
+header{background:var(--em);color:#04140d}
+header p{font-size:18px}
+pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere;font-family:ui-monospace,Consolas,monospace;font-size:.92em}
+pre{background:var(--soft);border:1px solid var(--line);padding:14px;border-radius:6px;margin:0}
+.flow{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:24px;align-items:start}
+@media(max-width:900px){.flow{grid-template-columns:minmax(0,1fr)}}
+figure{margin:0}
+#seq{width:100%;height:auto;display:block;min-width:640px}
+figcaption{font-size:14px;margin-top:8px;opacity:.8}
+.msg{transition:opacity .2s}
+.dim .msg{opacity:.18}.dim .msg.on{opacity:1}
+.msg.on line{stroke:var(--emi);stroke-width:2.6}.msg.on text{fill:var(--emi);font-weight:600}.msg.on polygon{fill:var(--emi)}
+@media(prefers-reduced-motion:reduce){.msg{transition:none}}
+.steps{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+button{font:inherit;min-height:44px;padding:0 14px;border:2px solid var(--ink);background:transparent;color:var(--ink);border-radius:6px;cursor:pointer}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+button:focus-visible{outline:3px solid var(--em);outline-offset:2px}
+.panel{background:var(--pink);color:var(--pinki);padding:20px;border-radius:6px}
+.panel ul{margin:8px 0 0;padding-left:20px}
+.nav{display:flex;gap:8px;margin-top:14px}
+.chain{display:grid;gap:6px;counter-reset:c}
+.chain div{display:grid;grid-template-columns:minmax(0,15em) minmax(0,1fr);gap:12px;padding:10px 12px;border-left:4px solid var(--em);background:var(--soft)}
+@media(max-width:600px){.chain div{grid-template-columns:minmax(0,1fr);gap:2px}}
+.chain b{font-family:ui-monospace,Consolas,monospace;font-size:14px;font-weight:600}
+table{border-collapse:collapse;width:100%}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:14px}
+.need{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px}
+.need div{padding:16px;border:2px solid var(--ink);border-radius:6px}
+.ok{color:var(--emi);font-weight:800}.no{color:light-dark(#c2185b,#ff8fb0);font-weight:800}
+.warn{background:var(--ink);color:var(--bg)}
+.warn li{margin-bottom:8px;max-width:80ch}
+.warn code{color:var(--em)}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;font-weight:600}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header class="band"><div class="in">
+<h1>codex-bridge: Claude là “sếp”, Codex là “thợ”</h1>
+<p>Một MCP server Python (<code>server.py</code>) đứng giữa. Claude đọc code và viết kế hoạch, server chuyển kế hoạch thành lệnh <code>codex exec</code>, Codex sửa file trong dự án, rồi Claude xem <code>git diff</code> để duyệt hoặc bắt sửa lại.</p>
+</div></header>
+
+<section class="band"><div class="in">
+<h2>Luồng từng bước</h2>
+<div class="steps" id="steps" role="group" aria-label="Chọn bước"></div>
+<div class="flow">
+<figure>
+<div class="scroll">
+<svg id="seq" viewBox="0 0 960 720" role="img" aria-label="Sơ đồ tuần tự: Bạn gửi yêu cầu cho Claude, Claude gọi codex_run_plan trên server.py, server chạy codex exec, Codex sửa dự án, server trả báo cáo và session_id, Claude review git diff và có thể gọi codex_followup, cuối cùng báo lại cho bạn." font-family="Schibsted Grotesk, system-ui, sans-serif"></svg>
+</div>
+<figcaption>Năm “nhân vật” là năm cột dọc; mũi tên liền là lời gọi, mũi tên đứt là kết quả trả về. Bấm một bước để làm nổi phần đó.</figcaption>
+</figure>
+<div>
+<div class="panel" id="panel" aria-live="polite"></div>
+<div class="nav"><button id="prev">← Trước</button><button id="next">Sau →</button></div>
+</div>
+</div>
+</div></section>
+
+<section class="band" style="background:var(--soft)"><div class="in">
+<h2>Bên trong một lần gọi <code>codex_run_plan</code></h2>
+<p>Đây là thứ server thực sự làm, theo đúng thứ tự trong code (<code>codex_bridge/tools.py</code> và <code>codex_bridge/codex.py</code>):</p>
+<div class="chain" id="chain"></div>
+<h3 style="margin-top:22px">Lệnh thật được chạy</h3>
+<pre><code>codex exec --json -o &lt;tmp&gt;/last_message.md --sandbox workspace-write [-m model] [--skip-git-repo-check] -
+# lần sửa tiếp:
+codex exec --json -o &lt;tmp&gt;/last_message.md --sandbox workspace-write resume &lt;session_id&gt; -</code></pre>
+<p style="margin-top:10px">Dấu <code>-</code> cuối nghĩa là đọc prompt từ stdin, tránh lỗi độ dài và dấu ngoặc của dòng lệnh Windows. <code>--json</code> cho ra từng sự kiện JSONL để lấy <code>thread_id</code>; <code>-o</code> ghi tin nhắn cuối (báo cáo) ra file.</p>
+</div></section>
+
+<section class="band"><div class="in">
+<h2>Bốn tool và một prompt Claude nhìn thấy</h2>
+<div class="scroll">
+<table class="stack">
+<thead><tr><th>Tool</th><th>Claude gửi</th><th>Server làm</th><th>Trả về</th></tr></thead>
+<tbody id="tools"></tbody>
+</table>
+</div>
+</div></section>
+
+<section class="band" style="background:var(--pink);color:var(--pinki)"><div class="in">
+<h2>Cần những gì để chạy</h2>
+<p>Đã kiểm tra trên máy này ngày 17/12/2026:</p>
+<div class="need" id="need"></div>
+<h3 style="margin-top:22px">Lệnh cài cho đúng thư mục của bạn</h3>
+<pre style="background:var(--bg);color:var(--ink)"><code>cd D:\HOC\codex-bridge
+python -m venv .venv
+.venv\Scripts\pip install -r requirements.txt
+codex login
+claude mcp add codex-bridge --scope user -e CODEX_ALLOWED_ROOTS=D:\HOC -- D:\HOC\codex-bridge\.venv\Scripts\python.exe D:\HOC\codex-bridge\server.py
+claude mcp list</code></pre>
+</div></section>
+
+<section class="band warn"><div class="in">
+<h2>Những điểm nên biết khi đọc code</h2>
+<ul id="warn"></ul>
+</div></section>
+
+<script>
+{
+const L=[["Bạn",70],["Claude",250],["server.py",470],["Codex CLI",690],["Dự án",880]];
+const X=Object.fromEntries(L.map(([n,x])=>[n,x]));
+const M=[
+["Bạn","Claude","yêu cầu: “thêm xuất CSV…”",0],
+["Claude","Dự án","đọc code (không sửa)",0],
+["Claude","server.py","codex_run_plan(plan, dir)",1],
+["server.py","Dự án","ghi .codex-bridge/…-plan.md",1],
+["server.py","Codex CLI","codex exec – stdin: HEADER+plan",1],
+["Codex CLI","Dự án","sửa file, chạy test",2],
+["Codex CLI","server.py","JSONL (thread_id) + last_message",2,1],
+["server.py","Dự án","ghi …-report.md, git status",3],
+["server.py","Claude","báo cáo + session_id + file đổi",3,1],
+["Claude","server.py","codex_review_changes(dir)",4],
+["server.py","Dự án","git diff + file mới",4],
+["server.py","Claude","diff (≤ 40 000 ký tự)",4,1],
+["Claude","server.py","codex_followup(session_id, “sửa X”)",5],
+["server.py","Codex CLI","codex exec resume <id>",5],
+["Codex CLI","Dự án","sửa tiếp",5],
+["server.py","Claude","báo cáo mới + git status",5,1],
+["Claude","Bạn","tóm tắt tiếng Việt",6,1]
+];
+const S=[
+{t:"1. Lập kế hoạch",d:"Bạn nói việc cần làm. Claude tự đọc code bằng tool của chính nó (Read, Grep), không sửa gì, rồi chia việc thành các plan nhỏ.",l:["Plan gồm: mục tiêu, bối cảnh, các bước có tên file, tiêu chí xong, lệnh kiểm tra","Quy tắc này nằm trong CLAUDE.md.example và prompt plan_for_codex"]},
+{t:"2. Giao việc",d:"Claude gọi tool codex_run_plan. Server kiểm tra thư mục, lưu plan ra file, ghép PLAN_HEADER vào đầu rồi chạy codex exec, đưa prompt qua stdin.",l:["check_dir chặn thư mục ngoài CODEX_ALLOWED_ROOTS","PLAN_HEADER dặn Codex: làm đúng plan, không commit/push, báo cáo đúng 4 mục"]},
+{t:"3. Codex làm",d:"Codex chạy như một tiến trình con trong thư mục dự án, sandbox workspace-write: chỉ được sửa file trong dự án. Claude đứng chờ trong lúc này, tối đa 1800 giây.",l:["stdout là JSONL, mỗi dòng một sự kiện","Báo cáo cuối được ghi ra file tạm qua cờ -o"]},
+{t:"4. Trả kết quả",d:"Server lấy session_id từ sự kiện thread.started, đọc báo cáo, lưu báo cáo vào .codex-bridge, chạy git status và git diff --stat rồi trả hết cho Claude.",l:["session_id là chìa khoá để nhắn tiếp đúng phiên","Hết giờ thì tiến trình bị kill, exit_code = -1"]},
+{t:"5. Review",d:"Claude gọi codex_review_changes để lấy git diff và danh sách file mới chưa track, rồi đối chiếu với plan.",l:["Không phải git repo thì chỉ nhận ghi chú, Claude phải tự đọc file","Diff dài hơn max_chars bị cắt, có cờ truncated"]},
+{t:"6. Sửa lại (vòng lặp)",d:"Nếu sai hoặc Codex có câu hỏi, Claude gọi codex_followup với session_id. Server chạy codex exec resume, Codex nhớ ngữ cảnh cũ. Quy trình khuyên tối đa 2 lần, sau đó hỏi bạn.",l:["Tin nhắn followup cũng được lưu vào .codex-bridge","Sau mỗi lần sửa có thể review lại (quay về bước 5)"]},
+{t:"7. Báo bạn",d:"Claude tóm tắt: đã làm gì, file nào đổi, còn gì chưa xong. Toàn bộ plan và báo cáo vẫn nằm trong .codex-bridge để bạn xem lại hoặc gọi codex_history.",l:["Thư mục .codex-bridge tự có .gitignore chứa *, nên không lẫn vào commit"]}
+];
+const svg=document.getElementById('seq');
+let h='<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>';
+const top=20,y0=110,gap=34,yEnd=y0+gap*(M.length-1)+40;
+h+=L.map(([n,x])=>`<line x1="${x}" y1="${top+44}" x2="${x}" y2="${yEnd}" stroke="currentColor" stroke-opacity=".3" stroke-dasharray="3 4"/><rect x="${x-62}" y="${top}" width="124" height="44" rx="6" fill="${n==='server.py'?'var(--em)':'var(--bg)'}" stroke="currentColor" stroke-width="2"/><text x="${x}" y="${top+28}" text-anchor="middle" font-size="15" font-weight="800" fill="${n==='server.py'?'#04140d':'currentColor'}">${n}</text>`).join('');
+const fy=y0+gap*12-24,fh=gap*4+10;
+h+=`<rect x="200" y="${fy}" width="740" height="${fh}" fill="none" stroke="currentColor" stroke-opacity=".5" stroke-dasharray="6 4" rx="6"/><text x="932" y="${fy+fh-6}" text-anchor="end" font-size="12" fill="currentColor" opacity=".8">lặp nếu sai, tối đa 2 lần</text>`;
+h+=M.map(([a,b,lab,s,ret],i)=>{const y=y0+gap*i,x1=X[a],x2=X[b],d=x2>x1?1:-1;return `<g class="msg" data-s="${s}" style="color:var(--ink)"><line x1="${x1+d*4}" y1="${y}" x2="${x2-d*4}" y2="${y}" stroke="currentColor" stroke-width="1.6" ${ret?'stroke-dasharray="6 4"':''} marker-end="url(#ah)"/><text x="${(x1+x2)/2}" y="${y-7}" text-anchor="middle" font-size="12.5" fill="currentColor">${lab}</text></g>`}).join('');
+svg.innerHTML=h;
+svg.setAttribute('viewBox',`0 0 960 ${yEnd+10}`);
+const stepsEl=document.getElementById('steps'),panel=document.getElementById('panel');
+stepsEl.innerHTML='<button data-i="-1">Tất cả</button>'+S.map((s,i)=>`<button data-i="${i}">${s.t}</button>`).join('');
+let cur=-1;
+function show(i){cur=i;stepsEl.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.i===i));svg.classList.toggle('dim',i>=0);svg.querySelectorAll('.msg').forEach(g=>g.classList.toggle('on',+g.dataset.s===i));
+if(i<0){panel.innerHTML='<h3>Toàn cảnh</h3><p>Claude không bao giờ tự gọi Codex trực tiếp. Mọi thứ đi qua server.py, và server.py chỉ làm ba việc: chạy lệnh codex, chạy lệnh git, ghi file log.</p><ul><li>Bước 1 đến 4: một lần giao việc</li><li>Bước 5 và 6: vòng duyệt và sửa</li><li>Bước 7: báo lại cho bạn</li></ul>';return}
+const s=S[i];panel.innerHTML=`<h3>${s.t}</h3><p>${s.d}</p><ul>${s.l.map(x=>`<li>${x}</li>`).join('')}</ul>`}
+stepsEl.addEventListener('click',e=>{const b=e.target.closest('button');if(b)show(+b.dataset.i)});
+document.getElementById('prev').onclick=()=>show(Math.max(-1,cur-1));
+document.getElementById('next').onclick=()=>show(Math.min(S.length-1,cur+1));
+addEventListener('keydown',e=>{if(e.target.tagName==='INPUT')return;if(e.key==='ArrowRight')show(Math.min(S.length-1,cur+1));if(e.key==='ArrowLeft')show(Math.max(-1,cur-1))});
+show(-1);
+
+const C=[
+["check_dir(working_dir)","Đổi thành đường dẫn tuyệt đối, báo lỗi nếu không tồn tại hoặc nằm ngoài CODEX_ALLOWED_ROOTS."],
+["save_log(cwd,'plan',plan)","Tạo .codex-bridge/ (kèm .gitignore *), ghi plan thành file YYYYMMDD-HHMMSS-plan.md."],
+["PLAN_HEADER + plan","Ghép lời dặn vai trò và mẫu báo cáo (Done, Files changed, Verification, Problems) vào đầu plan."],
+["is_git_repo(cwd)","Chạy git rev-parse; nếu không phải repo thì thêm --skip-git-repo-check cho codex."],
+["run(cmd, stdin=prompt)","Mở tiến trình con async, đẩy prompt qua stdin, chờ tối đa timeout_sec rồi kill nếu quá giờ."],
+["parse_jsonl(stdout)","Đọc từng dòng JSON: lấy thread_id từ thread.started, gom lỗi từ error và turn.failed."],
+["đọc last_message.md","Báo cáo cuối của Codex; thư mục tạm bị xoá ngay sau đó."],
+["save_log(cwd,'report',…)","Lưu báo cáo thành …-report.md."],
+["git_summary(cwd)","git status --porcelain và git diff --stat, gộp vào kết quả trả cho Claude."]
+];
+document.getElementById('chain').innerHTML=C.map(([a,b])=>`<div><b>${a}</b><span>${b}</span></div>`).join('');
+
+const T=[
+["codex_run_plan","plan, working_dir, sandbox, model, timeout_sec","Lưu plan, chạy codex exec, lưu báo cáo, git status","exit_code, session_id, codex_report, errors, file đổi, đường dẫn log"],
+["codex_followup","session_id, message, working_dir","Chạy codex exec resume trong cùng phiên","Giống trên (không có plan_log)"],
+["codex_review_changes","working_dir, max_chars","git diff và git ls-files --others","diff, truncated, untracked_files"],
+["codex_history","working_dir, limit","Đọc các file .md mới nhất trong .codex-bridge","Tên file + 500 ký tự đầu"],
+["plan_for_codex (prompt)","task, working_dir","Sinh sẵn đoạn hướng dẫn 6 bước","Văn bản prompt để Claude làm theo"]
+];
+document.getElementById('tools').innerHTML=T.map(r=>`<tr>${r.map((c,i)=>`<td>${i===0?`<code>${c}</code>`:c}</td>`).join('')}</tr>`).join('');
+
+const N=[
+[1,"Codex CLI","Có sẵn tại AppData\\Local\\Programs\\OpenAI\\Codex\\bin\\codex, nằm trong PATH nên CODEX_BIN không cần đặt."],
+[2,"Đăng nhập Codex","Chưa kiểm tra. Chạy codex login rồi thử codex exec \"say hi\". Mỗi lần chạy tốn hạn mức tài khoản OpenAI."],
+[1,"Python 3.10+","Có Python 3.10.11, vừa đủ (code dùng kiểu str | None)."],
+[1,"git","Có. Không bắt buộc, nhưng thiếu git thì không có diff để review và không dễ hoàn tác."],
+[0,"Thư viện mcp","Chưa có .venv trong thư mục. Cần pip install -r requirements.txt (mcp[cli] 1.10 đến dưới 2)."],
+[0,"Đăng ký với Claude","claude mcp list chưa có codex-bridge. Cần claude mcp add như lệnh bên dưới."],
+[2,"CODEX_ALLOWED_ROOTS","Nên đặt. Để trống thì Codex được làm ở bất kỳ thư mục nào Claude truyền vào."],
+[2,"CLAUDE.md của dự án","Tuỳ chọn: chép CLAUDE.md.example vào để Claude luôn theo quy trình này."]
+];
+document.getElementById('need').innerHTML=N.map(([s,a,b])=>`<div><h3><span class="${s===1?'ok':s===0?'no':''}">${s===1?'Có':s===0?'Thiếu':'Nên làm'}</span> · ${a}</h3><p style="margin:0">${b}</p></div>`).join('');
+
+const W=[
+"Claude bị chặn trong lúc Codex chạy: một lần gọi có thể kéo dài tới 30 phút (CODEX_TIMEOUT_SEC). Không có tiến độ giữa chừng, chỉ có kết quả cuối.",
+"<code>codex_followup</code> không nhận tham số model, nên lần sửa tiếp dùng model mặc định của Codex chứ không theo model đã chọn ở <code>codex_run_plan</code> (trừ khi đặt CODEX_MODEL).",
+"<code>codex_review_changes</code> chạy <code>git diff</code> không kèm <code>HEAD</code>, nên thay đổi đã <code>git add</code> sẽ không hiện ra. Bình thường Codex không stage nên ít gặp.",
+"Nếu Codex không in sự kiện <code>thread.started</code>/<code>session.created</code> (đổi định dạng ở bản mới), session_id sẽ là None và followup không dùng được. Nên chạy thử một lần để chắc.",
+"Server không cho chọn <code>danger-full-access</code>: kiểu Literal chỉ có read-only và workspace-write. Đây là chủ ý an toàn.",
+"Lỗi và stderr chỉ trả về khi exit code khác 0, và chỉ 2000 ký tự cuối."
+];
+document.getElementById('warn').innerHTML=W.map(w=>`<li>${w}</li>`).join('');
+}
+</script>
+</body>
+</html>
