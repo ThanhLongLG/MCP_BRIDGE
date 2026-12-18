@@ -47,8 +47,9 @@ class FakeCodex:
 
     def __init__(self, cwd: Path, **queues):
         self.cwd, self.queues, self.calls = cwd, {k: list(v) for k, v in queues.items()}, []
+        self.settings = []
 
-    async def __call__(self, prompt, cwd, sandbox, model, timeout, resume_session=None):
+    async def __call__(self, prompt, cwd, sandbox, model, timeout, resume_session=None, effort=None):
         if prompt.startswith("You are the TESTER"):
             role = "tester"
         elif prompt.startswith("You are the REVIEWER"):
@@ -56,6 +57,7 @@ class FakeCodex:
         else:
             role = "implementer"
         self.calls.append((role, sandbox, resume_session))
+        self.settings.append((role, model, effort))
         report = self.queues[role].pop(0)(self.cwd)
         return {
             "exit_code": 0,
@@ -209,3 +211,28 @@ def test_reviewer_verdict(report, expected):
 )
 def test_is_test_path(path, expected):
     assert is_test_path(path) is expected
+
+
+def test_role_settings_override_shared_settings(repo, monkeypatch):
+    from codex_bridge.roles import RoleSetting
+
+    fake = FakeCodex(repo, implementer=[write("tinh.py", FIXED)], tester=[TEST_FILE], reviewer=[verdict("APPROVE")])
+    out = run(fake, monkeypatch, repo, model="m-main", reasoning_effort="medium",
+              role_settings={"reviewer": RoleSetting(reasoning_effort="low"), "tester": RoleSetting(model="m-small")})
+    assert out["status"] == "passed"
+    assert fake.settings == [
+        ("implementer", "m-main", "medium"),
+        ("tester", "m-small", "medium"),
+        ("reviewer", "m-main", "low"),
+    ]
+
+
+def test_bad_settings_fail_before_any_codex_call(repo, monkeypatch):
+    from codex_bridge.roles import RoleSetting
+
+    fake = FakeCodex(repo, implementer=[], tester=[], reviewer=[])
+    with pytest.raises(ValueError):
+        run(fake, monkeypatch, repo, reasoning_effort="high; rm -rf")
+    with pytest.raises(ValueError):
+        run(fake, monkeypatch, repo, role_settings={"boss": RoleSetting(reasoning_effort="low")})
+    assert fake.calls == []

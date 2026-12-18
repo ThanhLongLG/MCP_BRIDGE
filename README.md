@@ -31,6 +31,8 @@ Mọi plan và báo cáo được lưu vào `<dự án>/.codex-bridge/` (đã t�
 
 **Tiết kiệm ngữ cảnh của Claude:** Codex được dặn báo cáo ngắn (mỗi mục tối đa 5 dòng, không dán code). Báo cáo trả về cho Claude tối đa 2.000 ký tự: dài hơn thì bỏ khúc giữa, giữ phần đầu và phần cuối (nơi có câu hỏi cho người lập plan và dòng `VERDICT`); bản đầy đủ ở `report_log`. Diff quá 12.000 ký tự thì chỉ trả `diff_stat`.
 
+**Model và mức suy luận:** mặc định bridge không truyền gì, Codex dùng cấu hình của nó (model mới nhất, effort thường là `medium`). Muốn khác thì nói với Claude, ví dụ "dùng effort high". Các tool chạy Codex nhận `model` và `reasoning_effort`; `codex_run_team` / `codex_run_parallel` nhận thêm `role_settings` để chọn riêng cho từng vai, ví dụ reviewer `low`, implementer `high`. Ưu tiên: cài riêng của vai > tham số của lần gọi > biến môi trường > mặc định của Codex.
+
 ## Cài đặt
 
 Đã thử trên Windows. Các lệnh dưới đây tự lấy đường dẫn của thư mục đang đứng, nên repo đặt ở đâu cũng được; chỉ cần thay `<thư mục dự án>` bằng thư mục chứa các dự án bạn muốn Codex làm việc (ví dụ `D:\Projects` hoặc `~/projects`).
@@ -81,13 +83,16 @@ Mọi plan và báo cáo được lưu vào `<dự án>/.codex-bridge/` (đã t�
 | Biến | Ý nghĩa |
 |---|---|
 | `CODEX_BIN` | Đường dẫn tới codex nếu không có trong PATH, ví dụ `C:\Users\<tên>\AppData\Roaming\npm\codex.cmd` |
-| `CODEX_MODEL` | Model mặc định cho Codex |
+| `CODEX_MODEL` | Model mặc định cho Codex. Để trống = model mặc định của Codex (thường là mới nhất) |
+| `CODEX_REASONING_EFFORT` | Mức suy luận mặc định (`low`, `medium`, `high`...). Để trống = theo cấu hình Codex (thường là `medium`) |
 | `CODEX_ALLOWED_ROOTS` | Chỉ cho Codex làm việc trong các thư mục này (cách nhau bằng `;`) — **nên đặt** |
 | `CODEX_TIMEOUT_SEC` | Thời gian tối đa mỗi lần chạy, mặc định 1800 |
 | `CODEX_VERIFY_TIMEOUT_SEC` | Thời gian tối đa cho một lần chạy lệnh kiểm tra của `codex_run_team`, mặc định 300 |
 | `CODEX_VERIFY_ALLOW` | Chương trình được dùng làm lệnh kiểm tra, cách nhau bằng dấu phẩy. Mặc định: `pytest,python,python3,py,npm,npx,node,pnpm,yarn,ffprobe,make,cargo,go,dotnet,mvn,gradle` |
 | `CODEX_TEAM_MAX_SEC` | Ngân sách thời gian cho cả một lần chạy nhóm, mặc định 3600 |
 | `CODEX_MAX_PARALLEL` | Số Codex chạy cùng lúc trong `codex_run_parallel`, mặc định 2 |
+| `CODEX_LOG_KEEP` | Số file log mới nhất giữ nguyên trong `.codex-bridge/`, mặc định 50; cũ hơn được nén vào `archive-YYYYMM.zip` |
+| `CODEX_LOG_MAX_MB` | Tổng dung lượng tối đa của các file nén log, mặc định 50; vượt thì xoá file nén cũ nhất (luôn giữ file mới nhất) |
 
 ## Cách dùng
 

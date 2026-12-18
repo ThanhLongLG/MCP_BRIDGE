@@ -10,6 +10,8 @@ from pathlib import Path
 CODEX_BIN = os.environ.get("CODEX_BIN") or shutil.which("codex") or "codex"
 # Model mặc định cho Codex (để trống = dùng model mặc định trong ~/.codex/config.toml)
 DEFAULT_MODEL = os.environ.get("CODEX_MODEL") or None
+# Mức suy luận mặc định (low, medium, high...). Để trống = theo cấu hình của Codex.
+DEFAULT_EFFORT = os.environ.get("CODEX_REASONING_EFFORT") or None
 # Chỉ cho phép làm việc trong các thư mục này (phân tách bằng ';' trên Windows, ':' trên Linux/Mac).
 # Để trống = không giới hạn. Ví dụ: D:\Projects;D:\VideoGiaoduc
 ALLOWED_ROOTS = [
@@ -17,6 +19,10 @@ ALLOWED_ROOTS = [
 ]
 DEFAULT_TIMEOUT = int(os.environ.get("CODEX_TIMEOUT_SEC", "1800"))
 LOG_DIR_NAME = ".codex-bridge"
+# Giữ LOG_KEEP file log mới nhất ở dạng thường; cũ hơn thì nén vào archive-YYYYMM.zip.
+# Chỉ khi các file nén vượt LOG_MAX_MB mới xoá file nén cũ nhất (luôn giữ file nén mới nhất).
+LOG_KEEP = int(os.environ.get("CODEX_LOG_KEEP", "50"))
+LOG_MAX_MB = float(os.environ.get("CODEX_LOG_MAX_MB", "50"))
 # Giới hạn những gì trả về cho Claude (mỗi ký tự đều vào ngữ cảnh của Claude).
 REPORT_CHARS = 2000  # mỗi báo cáo Codex; bản đầy đủ nằm trong log
 DIFF_CHARS = 12000  # diff dài hơn thì codex_review_* chỉ trả thống kê, Claude xem tiếp theo `paths`

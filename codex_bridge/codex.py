@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
+import re
 import tempfile
 from pathlib import Path
 
-from .config import CODEX_BIN, DEFAULT_MODEL
+from .config import CODEX_BIN, DEFAULT_EFFORT, DEFAULT_MODEL
 from .git import is_git_repo
 from .process import run
 
@@ -32,6 +33,21 @@ def parse_jsonl(stdout: str) -> tuple[str | None, list[str]]:
     return session_id, errors
 
 
+def model_args(model: str | None, effort: str | None) -> list[str]:
+    """Cờ chọn model / mức suy luận. Không có gì thì không truyền cờ nào: Codex dùng cấu hình
+    mặc định của nó (model mới nhất, effort trong ~/.codex/config.toml hoặc mặc định của Codex)."""
+    args = []
+    model = model or DEFAULT_MODEL
+    effort = effort or DEFAULT_EFFORT
+    if model:
+        args += ["-m", model]
+    if effort:
+        if not re.fullmatch(r"[a-z]+", effort):
+            raise ValueError(f"reasoning_effort không hợp lệ: {effort!r} (ví dụ: low, medium, high)")
+        args += ["-c", f"model_reasoning_effort={effort}"]
+    return args
+
+
 async def codex_exec(
     prompt: str,
     cwd: Path,
@@ -39,12 +55,12 @@ async def codex_exec(
     model: str | None,
     timeout: int,
     resume_session: str | None = None,
+    effort: str | None = None,
 ) -> dict:
     with tempfile.TemporaryDirectory() as tmp:
         last_msg_file = Path(tmp) / "last_message.md"
         cmd = [CODEX_BIN, "exec", "--json", "-o", str(last_msg_file), "--sandbox", sandbox]
-        if model or DEFAULT_MODEL:
-            cmd += ["-m", model or DEFAULT_MODEL]
+        cmd += model_args(model, effort)
         if not await is_git_repo(cwd):
             cmd.append("--skip-git-repo-check")
         if resume_session:

@@ -15,8 +15,9 @@ from . import worktree as wt
 from .codex import codex_exec
 from .config import DEFAULT_TIMEOUT, MAX_PARALLEL, MAX_PARALLEL_TASKS, PLAN_HEADER, REPORT_CHARS
 from .git import branch_files, changed_paths
-from .team import run_team
+from .team import check_settings, run_team
 from .verify import parse_cmd
+from .roles import RoleSetting, pick_settings
 from .workspace import clip, save_log
 
 
@@ -37,6 +38,8 @@ async def run_parallel(
     commit: bool = True,
     model: str | None = None,
     timeout_sec: int = DEFAULT_TIMEOUT,
+    reasoning_effort: str | None = None,
+    role_settings: dict[str, RoleSetting] | None = None,
 ) -> dict:
     if not tasks:
         raise ValueError("Cần ít nhất một việc.")
@@ -45,6 +48,7 @@ async def run_parallel(
     slugs = [wt.slug(t.name) for t in tasks]
     if len(set(slugs)) != len(slugs):
         raise ValueError(f"Tên việc bị trùng sau khi chuẩn hoá: {slugs}")
+    check_settings(model, reasoning_effort, role_settings)
     for t in tasks:  # kiểm tra lệnh trước khi tạo worktree hay tốn lượt Codex
         for c in (t.verify_cmd, t.quick_verify_cmd):
             if c:
@@ -86,6 +90,8 @@ async def run_parallel(
                         quick_verify_cmd=t.quick_verify_cmd,
                         model=model,
                         timeout_sec=timeout_sec,
+                        reasoning_effort=reasoning_effort,
+                        role_settings=role_settings,
                     )
                     item.update(
                         status=res["status"],
@@ -94,7 +100,8 @@ async def run_parallel(
                         rounds=len(res["rounds"]),
                     )
                 else:
-                    res = await codex_exec(PLAN_HEADER + t.plan, path, "workspace-write", model, timeout_sec)
+                    m, e = pick_settings("implementer", role_settings, model, reasoning_effort)
+                    res = await codex_exec(PLAN_HEADER + t.plan, path, "workspace-write", m, timeout_sec, effort=e)
                     item.update(
                         status="done" if res["exit_code"] == 0 else "codex_failed",
                         codex_calls=1,

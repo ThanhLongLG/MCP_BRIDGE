@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import zipfile
 from datetime import datetime
 from pathlib import Path
 
+from . import config
 from .config import ALLOWED_ROOTS, LOG_DIR_NAME
+
+ARCHIVE_GLOB = "archive-*.zip"
+LOG_BATCH = 10  # nén theo đợt, không nén lại mỗi lần ghi log
 
 
 def check_dir(working_dir: str) -> Path:
@@ -39,7 +44,48 @@ def save_log(cwd: Path, kind: str, content: str, ext: str = "md") -> str:
         gitignore.write_text("*\n", encoding="utf-8")
     name = f"{datetime.now():%Y%m%d-%H%M%S}-{kind}.{ext}"
     (log_dir / name).write_text(content, encoding="utf-8")
+    try:
+        rotate_logs(log_dir)
+    except OSError:
+        pass  # dọn log không bao giờ được làm hỏng tool
     return str(log_dir / name)
+
+
+def rotate_logs(log_dir: Path, keep: int | None = None, max_mb: float | None = None) -> dict:
+    """Nén log cũ thay vì xoá: giữ `keep` file mới nhất, file cũ hơn vào archive-YYYYMM.zip theo tháng.
+
+    Chỉ khi tổng dung lượng các file nén vượt `max_mb` mới xoá file nén cũ nhất, và luôn giữ
+    file nén mới nhất. Tên log bắt đầu bằng YYYYMMDD-HHMMSS nên sắp theo tên = theo thời gian.
+    """
+    keep = config.LOG_KEEP if keep is None else keep
+    max_mb = config.LOG_MAX_MB if max_mb is None else max_mb
+    loose = sorted(f for f in log_dir.iterdir() if f.is_file() and f.name[:8].isdigit())
+    archived = 0
+    if len(loose) > keep + LOG_BATCH:
+        by_month: dict[str, list[Path]] = {}
+        for f in loose[: len(loose) - keep]:
+            by_month.setdefault(f.name[:6], []).append(f)
+        for month, files in by_month.items():
+            with zipfile.ZipFile(log_dir / f"archive-{month}.zip", "a", zipfile.ZIP_DEFLATED) as zf:
+                names = set(zf.namelist())
+                for f in files:
+                    arc = f.name
+                    i = 1
+                    while arc in names:  # hai log cùng tên (cùng giây): giữ cả hai
+                        arc = f"{f.stem}-{i}{f.suffix}"
+                        i += 1
+                    zf.write(f, arc)
+                    names.add(arc)
+            for f in files:
+                f.unlink()
+                archived += 1
+    archives = sorted(log_dir.glob(ARCHIVE_GLOB))
+    deleted = []
+    while len(archives) > 1 and sum(a.stat().st_size for a in archives) > max_mb * 1024 * 1024:
+        oldest = archives.pop(0)
+        oldest.unlink()
+        deleted.append(oldest.name)
+    return {"archived": archived, "deleted_archives": deleted}
 
 
 def list_logs(cwd: Path, limit: int) -> list[dict]:
@@ -47,4 +93,8 @@ def list_logs(cwd: Path, limit: int) -> list[dict]:
     if not log_dir.exists():
         return []
     files = sorted(log_dir.glob("*.md"), reverse=True)[:limit]
-    return [{"file": f.name, "preview": f.read_text(encoding="utf-8")[:500]} for f in files]
+    out = [{"file": f.name, "preview": f.read_text(encoding="utf-8")[:500]} for f in files]
+    archives = sorted(a.name for a in log_dir.glob(ARCHIVE_GLOB))
+    if archives:
+        out.append({"file": "(log cũ hơn đã nén)", "preview": ", ".join(archives)})
+    return out
