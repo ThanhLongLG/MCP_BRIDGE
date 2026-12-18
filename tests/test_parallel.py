@@ -126,6 +126,7 @@ def test_review_branch_and_cleanup(repo, monkeypatch):
     res = asyncio.run(tools.codex_worktree_cleanup(str(repo), names=["dirty"], force=True))
     assert [r["branch"] for r in res["removed"]] == ["codex/dirty"]
     assert "codex/csv" in _git(repo, "branch"), "nhánh được giữ lại sau khi dọn"
+    assert not (repo.parent / "app.codex-wt").exists(), "thư mục worktree rỗng được dọn luôn"
 
 
 def test_needs_a_commit(tmp_path, monkeypatch):

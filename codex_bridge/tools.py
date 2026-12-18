@@ -161,6 +161,9 @@ async def codex_worktree_cleanup(working_dir: str, names: list[str] | None = Non
         ok, err = await wt.remove(repo, item["path"], force=force)
         (removed if ok else skipped).append({**item, **({} if ok else {"reason": err})})
     await wt.run(["git", "worktree", "prune"], repo)
+    parent = repo.parent / f"{repo.name}{wt.WT_SUFFIX}"
+    if parent.is_dir() and not any(parent.iterdir()):
+        parent.rmdir()  # không còn worktree nào: bỏ luôn thư mục <repo>.codex-wt rỗng
     return {"removed": removed, "skipped": skipped}
 
 
