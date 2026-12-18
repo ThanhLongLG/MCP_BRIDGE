@@ -38,3 +38,25 @@ When finished, reply with a report in exactly this format:
 
 ===== PLAN =====
 """
+
+# ---------------------------------------------------------------------------
+# Chạy theo nhóm (codex_run_team)
+# ---------------------------------------------------------------------------
+# Thời gian tối đa cho MỘT lần chạy lệnh kiểm tra (test, build, ffprobe, ...).
+VERIFY_TIMEOUT = int(os.environ.get("CODEX_VERIFY_TIMEOUT_SEC", "300"))
+# Chương trình được phép dùng làm lệnh kiểm tra (so với tên file, bỏ .exe/.cmd/.bat).
+VERIFY_ALLOW = [
+    p.strip().lower()
+    for p in os.environ.get(
+        "CODEX_VERIFY_ALLOW",
+        "pytest,python,python3,py,npm,npx,node,pnpm,yarn,ffprobe,make,cargo,go,dotnet,mvn,gradle",
+    ).split(",")
+    if p.strip()
+]
+# Số dòng cuối của output kiểm tra trả về cho Claude (log đầy đủ nằm trong .codex-bridge/).
+VERIFY_TAIL_LINES = 60
+TEAM_MAX_ROUNDS = 3
+TEAM_MAX_CODEX_CALLS = 8
+TEAM_MAX_NEW_TESTS = 10
+# Ngân sách thời gian cho cả một lần chạy nhóm: hết giờ thì không bắt đầu bước mới.
+TEAM_MAX_SEC = int(os.environ.get("CODEX_TEAM_MAX_SEC", "3600"))
