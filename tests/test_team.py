@@ -28,7 +28,10 @@ def _git(d: Path, *args: str) -> None:
 
 
 @pytest.fixture
-def repo(tmp_path: Path) -> Path:
+def repo(tmp_path: Path, monkeypatch) -> Path:
+    # BUG/WRONG/FIXED dài bằng nhau và được ghi trong cùng một giây: .pyc (kiểm tra mtime theo giây
+    # + kích thước) sẽ bị coi là còn hợp lệ và check.py chạy code cũ. Tắt bytecode cache cho lệnh verify.
+    monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "1")
     (tmp_path / "tinh.py").write_text(BUG)
     (tmp_path / "check.py").write_text(
         "import sys\nfrom tinh import cong\nsys.exit(0 if cong(2, 3) == 5 and cong(-1, 1) == 0 else 1)\n"

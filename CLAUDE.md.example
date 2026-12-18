@@ -8,9 +8,11 @@ Với việc sửa/viết code từ 2 file trở lên, Claude đóng vai **ngư�
    - **Bối cảnh**: file liên quan, quy ước code (Flask + Jinja2, PostgreSQL, ...)
    - **Các bước**: đánh số, ghi rõ file/hàm cần sửa
    - **Tiêu chí hoàn thành** và **lệnh kiểm tra** (ví dụ `pytest -q`)
+
+   Viết plan bằng tiếng Anh, ngắn gọn (tốn ít token hơn); giữ nguyên tên file, tên hàm, chuỗi giao diện.
 3. Gọi `codex_run_plan` cho từng plan, theo thứ tự.
 4. Gọi `codex_review_changes` và đối chiếu diff với plan.
 5. Sai hoặc Codex có câu hỏi → `codex_followup` (tối đa 2 lần), sau đó hỏi người dùng.
    Việc có lệnh kiểm tra rõ ràng (test, build) và muốn tự lặp tới khi đạt: dùng `codex_run_team` với `verify_cmd`, rồi vẫn tự xem `rounds` và diff trước khi báo.
    Nhiều việc độc lập (không sửa chung file): `codex_run_parallel`, rồi `codex_review_branch` từng nhánh; hỏi người dùng trước khi merge, xong thì `codex_worktree_cleanup`.
-6. Tóm tắt cho người dùng bằng tiếng Việt: đã làm gì, file nào đổi, còn gì cần làm.
+6. Tóm tắt cho người dùng bằng ngôn ngữ họ đang dùng: đã làm gì, file nào đổi, còn gì cần làm.
