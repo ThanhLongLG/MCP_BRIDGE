@@ -5,8 +5,10 @@ from __future__ import annotations
 from typing import Literal
 
 from .codex import codex_exec
-from .config import DEFAULT_TIMEOUT, PLAN_HEADER, TEAM_MAX_CODEX_CALLS, TEAM_MAX_ROUNDS
-from .git import git_diff, git_summary
+from . import worktree as wt
+from .config import DEFAULT_TIMEOUT, MAX_PARALLEL, PLAN_HEADER, TEAM_MAX_CODEX_CALLS, TEAM_MAX_ROUNDS
+from .git import branch_diff, git_diff, git_summary
+from .parallel import ParallelTask, run_parallel
 from .team import run_team
 from .workspace import check_dir, list_logs, save_log
 
@@ -115,4 +117,60 @@ async def codex_run_team(
     )
 
 
-ALL_TOOLS = [codex_run_plan, codex_followup, codex_review_changes, codex_history, codex_run_team]
+async def codex_run_parallel(
+    tasks: list[ParallelTask],
+    working_dir: str,
+    max_parallel: int = MAX_PARALLEL,
+    commit: bool = True,
+    model: str | None = None,
+    timeout_sec: int = DEFAULT_TIMEOUT,
+) -> dict:
+    """Chạy nhiều việc ĐỘC LẬP cùng lúc, mỗi việc trong một git worktree + nhánh `codex/<tên>` riêng.
+
+    Chỉ dùng khi các việc không sửa chung file (ví dụ module khác nhau); việc phụ thuộc nhau thì
+    chạy tuần tự bằng codex_run_plan/codex_run_team. Worktree tạo từ HEAD (commit cuối) của repo,
+    đặt cạnh repo ở `<repo>.codex-wt/<tên>`. Mỗi việc có `verify_cmd` thì chạy bằng nhóm vai như
+    codex_run_team, không có thì một Codex. Tối đa `max_parallel` Codex cùng lúc; tất cả dùng chung
+    hạn mức của tài khoản. Với commit=True, kết quả mỗi việc được commit lên nhánh riêng của nó.
+
+    Server KHÔNG merge. Sau đó: xem `overlapping_files` (nguy cơ xung đột), review từng nhánh bằng
+    codex_review_branch, hỏi người dùng trước khi merge, rồi gọi codex_worktree_cleanup.
+    """
+    cwd = check_dir(working_dir)
+    return await run_parallel(cwd, tasks, max_parallel=max_parallel, commit=commit, model=model, timeout_sec=timeout_sec)
+
+
+async def codex_review_branch(working_dir: str, branch: str, max_chars: int = 40000) -> dict:
+    """Lấy diff của một nhánh (ví dụ codex/xuat-csv) so với điểm nó tách khỏi HEAD, giống xem một PR."""
+    cwd = check_dir(working_dir)
+    return await branch_diff(await wt.repo_root(cwd), branch, max_chars)
+
+
+async def codex_worktree_cleanup(working_dir: str, names: list[str] | None = None, force: bool = False) -> dict:
+    """Gỡ các worktree codex/* của repo (mặc định tất cả, hoặc theo `names`). GIỮ NGUYÊN các nhánh.
+
+    Worktree còn thay đổi chưa commit sẽ bị bỏ qua, trừ khi force=True (mất các thay đổi đó).
+    Xoá nhánh sau khi đã merge hoặc bỏ thì người dùng tự làm: `git branch -d codex/<tên>`.
+    """
+    repo = await wt.repo_root(check_dir(working_dir))
+    wanted = {wt.BRANCH_PREFIX + wt.slug(n) for n in names} if names else None
+    removed, skipped = [], []
+    for item in await wt.list_codex_worktrees(repo):
+        if wanted is not None and item["branch"] not in wanted:
+            continue
+        ok, err = await wt.remove(repo, item["path"], force=force)
+        (removed if ok else skipped).append({**item, **({} if ok else {"reason": err})})
+    await wt.run(["git", "worktree", "prune"], repo)
+    return {"removed": removed, "skipped": skipped}
+
+
+ALL_TOOLS = [
+    codex_run_plan,
+    codex_followup,
+    codex_review_changes,
+    codex_history,
+    codex_run_team,
+    codex_run_parallel,
+    codex_review_branch,
+    codex_worktree_cleanup,
+]
