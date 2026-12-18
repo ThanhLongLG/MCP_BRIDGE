@@ -55,10 +55,16 @@ async def codex_exec(
         session_id, errors = parse_jsonl(stdout)
         final = last_msg_file.read_text(encoding="utf-8") if last_msg_file.exists() else ""
 
-    return {
+    result = {
         "exit_code": code,
         "session_id": session_id or resume_session,
         "codex_report": final or "(Codex không trả về báo cáo cuối)",
         "errors": errors,
         "stderr_tail": stderr[-2000:] if code != 0 else "",
     }
+    if not result["session_id"]:
+        result["warning"] = (
+            "Không đọc được session_id từ output của Codex (có thể Codex đã đổi tên sự kiện JSONL), "
+            "nên codex_followup sẽ không dùng được cho lần chạy này. Hãy giao lại việc bằng codex_run_plan."
+        )
+    return result
