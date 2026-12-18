@@ -13,13 +13,11 @@ from pydantic import BaseModel, Field
 
 from . import worktree as wt
 from .codex import codex_exec
-from .config import DEFAULT_TIMEOUT, MAX_PARALLEL, MAX_PARALLEL_TASKS, PLAN_HEADER
+from .config import DEFAULT_TIMEOUT, MAX_PARALLEL, MAX_PARALLEL_TASKS, PLAN_HEADER, REPORT_CHARS
 from .git import branch_files, changed_paths
 from .team import run_team
 from .verify import parse_cmd
-from .workspace import save_log
-
-REPORT_CHARS = 1500
+from .workspace import clip, save_log
 
 
 class ParallelTask(BaseModel):
@@ -101,7 +99,7 @@ async def run_parallel(
                         status="done" if res["exit_code"] == 0 else "codex_failed",
                         codex_calls=1,
                         session_id=res["session_id"],
-                        report=res["codex_report"][:REPORT_CHARS],
+                        report=clip(res["codex_report"], REPORT_CHARS),
                         **({"errors": res["errors"]} if res["errors"] else {}),
                         **({"stderr_tail": res["stderr_tail"]} if res["stderr_tail"] else {}),
                     )

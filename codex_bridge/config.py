@@ -17,6 +17,9 @@ ALLOWED_ROOTS = [
 ]
 DEFAULT_TIMEOUT = int(os.environ.get("CODEX_TIMEOUT_SEC", "1800"))
 LOG_DIR_NAME = ".codex-bridge"
+# Giới hạn những gì trả về cho Claude (mỗi ký tự đều vào ngữ cảnh của Claude).
+REPORT_CHARS = 2000  # mỗi báo cáo Codex; bản đầy đủ nằm trong log
+DIFF_CHARS = 12000  # diff dài hơn thì codex_review_* chỉ trả thống kê, Claude xem tiếp theo `paths`
 
 # Phần mở đầu gắn vào mỗi plan để Codex biết vai trò và định dạng báo cáo.
 PLAN_HEADER = """You are the IMPLEMENTER. A planner (Claude) wrote the plan below after reading this codebase.

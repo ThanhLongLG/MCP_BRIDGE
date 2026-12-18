@@ -45,18 +45,37 @@ async def git_summary(cwd: Path) -> dict:
     return result
 
 
-async def git_diff(cwd: Path, max_chars: int) -> dict:
+def _fit_diff(diff: str, stat: str, max_chars: int, overflow: str) -> dict:
+    """Diff vừa giới hạn thì trả nguyên. Dài quá: overflow="truncate" cắt bớt (cho prompt của Codex);
+    overflow="stat" chỉ trả thống kê để Claude xem tiếp từng phần bằng `paths` (đỡ tốn token
+    hơn một diff bị cắt dở)."""
+    if len(diff) <= max_chars:
+        return {"diff": diff, "truncated": False}
+    if overflow == "truncate":
+        return {"diff": diff[:max_chars], "truncated": True}
+    return {
+        "diff": None,
+        "truncated": True,
+        "diff_chars": len(diff),
+        "diff_stat": stat.strip(),
+        "hint": f"Diff dài {len(diff)} ký tự, vượt max_chars={max_chars}: chỉ trả diff_stat. "
+        "Gọi lại với paths=[...] (vài file mỗi lần) để xem từng phần.",
+    }
+
+
+async def git_diff(cwd: Path, max_chars: int, paths: list[str] | None = None, overflow: str = "truncate") -> dict:
     if not await is_git_repo(cwd):
         return {"git": False, "note": "Không phải git repo — hãy đọc trực tiếp các file Codex báo đã sửa."}
-    _, diff, _ = await run(["git", "diff", *await _diff_base(cwd)], cwd)
-    _, untracked, _ = await run(["git", "ls-files", "--others", "--exclude-standard"], cwd)
+    base = await _diff_base(cwd)
+    only = ["--", *paths] if paths else []
+    _, diff, _ = await run(["git", "diff", *base, *only], cwd)
+    stat = ""
+    if overflow == "stat" and len(diff) > max_chars:
+        _, stat, _ = await run(["git", "-c", "core.quotepath=off", "diff", *base, "--stat", *only], cwd)
+    _, untracked, _ = await run(["git", "-c", "core.quotepath=off", "ls-files", "--others", "--exclude-standard", *only], cwd)
     files = untracked.strip().splitlines()
     kept = [f for f in files if not _is_junk(f)]
-    result = {
-        "diff": diff[:max_chars],
-        "truncated": len(diff) > max_chars,
-        "untracked_files": kept,
-    }
+    result = {**_fit_diff(diff, stat, max_chars, overflow), "untracked_files": kept}
     if len(kept) != len(files):
         result["ignored_junk_files"] = len(files) - len(kept)
     return result
@@ -94,19 +113,24 @@ async def branch_files(repo: Path, base: str, branch: str) -> list[str]:
     return [p for p in out.strip().splitlines() if p and not _is_junk(p)]
 
 
-async def branch_diff(repo: Path, branch: str, max_chars: int) -> dict:
+async def branch_diff(
+    repo: Path, branch: str, max_chars: int, paths: list[str] | None = None, overflow: str = "truncate"
+) -> dict:
     """Diff của nhánh so với điểm nó tách ra từ HEAD hiện tại (như một PR)."""
     code, base, err = await run(["git", "merge-base", "HEAD", branch], repo)
     if code != 0:
         raise ValueError(f"Không tìm thấy nhánh {branch} hoặc điểm chung với HEAD: {err.strip()}")
     base = base.strip()
-    _, diff, _ = await run(["git", "diff", f"{base}..{branch}"], repo)
+    only = ["--", *paths] if paths else []
+    _, diff, _ = await run(["git", "diff", f"{base}..{branch}", *only], repo)
+    stat = ""
+    if overflow == "stat" and len(diff) > max_chars:
+        _, stat, _ = await run(["git", "-c", "core.quotepath=off", "diff", "--stat", f"{base}..{branch}", *only], repo)
     _, log, _ = await run(["git", "log", "--oneline", f"{base}..{branch}"], repo)
     return {
         "branch": branch,
         "base": base,
         "commits": log.strip().splitlines(),
         "files": await branch_files(repo, base, branch),
-        "diff": diff[:max_chars],
-        "truncated": len(diff) > max_chars,
+        **_fit_diff(diff, stat, max_chars, overflow),
     }

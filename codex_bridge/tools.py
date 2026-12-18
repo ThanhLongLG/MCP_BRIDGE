@@ -6,11 +6,19 @@ from typing import Literal
 
 from .codex import codex_exec
 from . import worktree as wt
-from .config import DEFAULT_TIMEOUT, MAX_PARALLEL, PLAN_HEADER, TEAM_MAX_CODEX_CALLS, TEAM_MAX_ROUNDS
+from .config import (
+    DEFAULT_TIMEOUT,
+    DIFF_CHARS,
+    MAX_PARALLEL,
+    PLAN_HEADER,
+    REPORT_CHARS,
+    TEAM_MAX_CODEX_CALLS,
+    TEAM_MAX_ROUNDS,
+)
 from .git import branch_diff, git_diff, git_summary
 from .parallel import ParallelTask, run_parallel
 from .team import run_team
-from .workspace import check_dir, list_logs, save_log
+from .workspace import check_dir, clip, list_logs, save_log
 
 
 async def codex_run_plan(
@@ -26,7 +34,8 @@ async def codex_run_plan(
     mục tiêu, bối cảnh (file liên quan, quy ước code), các bước đánh số với đường dẫn file cụ thể,
     tiêu chí hoàn thành và lệnh kiểm tra (test/build). Một plan = một việc nhỏ, rõ ràng.
 
-    Trả về báo cáo của Codex, `session_id` (dùng cho codex_followup), và danh sách file thay đổi.
+    Trả về báo cáo của Codex (dài quá thì bỏ khúc giữa; bản đầy đủ ở `report_log`), `session_id`
+    (dùng cho codex_followup), và danh sách file thay đổi.
     Sau đó nên gọi `codex_review_changes` để tự kiểm tra diff trước khi báo người dùng.
     sandbox="read-only" dùng khi chỉ muốn Codex phân tích, không sửa file.
     """
@@ -34,6 +43,7 @@ async def codex_run_plan(
     plan_path = save_log(cwd, "plan", plan)
     result = await codex_exec(PLAN_HEADER + plan, cwd, sandbox, model, timeout_sec)
     result["report_log"] = save_log(cwd, "report", result["codex_report"])
+    result["codex_report"] = clip(result["codex_report"], REPORT_CHARS)
     result["plan_log"] = plan_path
     result.update(await git_summary(cwd))
     return result
@@ -57,13 +67,22 @@ async def codex_followup(
     save_log(cwd, "followup", message)
     result = await codex_exec(message, cwd, sandbox, model, timeout_sec, resume_session=session_id)
     result["report_log"] = save_log(cwd, "report", result["codex_report"])
+    result["codex_report"] = clip(result["codex_report"], REPORT_CHARS)
     result.update(await git_summary(cwd))
     return result
 
 
-async def codex_review_changes(working_dir: str, max_chars: int = 40000) -> dict:
-    """Lấy git diff hiện tại (kể cả file mới chưa track) để Claude review việc Codex đã làm."""
-    return await git_diff(check_dir(working_dir), max_chars)
+async def codex_review_changes(
+    working_dir: str, paths: list[str] | None = None, max_chars: int = DIFF_CHARS
+) -> dict:
+    """Lấy git diff hiện tại so với HEAD (và danh sách file mới chưa track) để review việc Codex đã làm.
+
+    Diff ngắn hơn `max_chars` thì trả nguyên. Dài hơn thì `diff` = null và chỉ có `diff_stat`
+    (file nào đổi bao nhiêu dòng): khi đó gọi lại với `paths` = vài file quan trọng nhất mỗi lần,
+    thay vì tăng `max_chars`, để đỡ tốn ngữ cảnh. Nội dung file mới chưa track không nằm trong diff:
+    đọc trực tiếp nếu cần.
+    """
+    return await git_diff(check_dir(working_dir), max_chars, paths=paths, overflow="stat")
 
 
 async def codex_history(working_dir: str, limit: int = 10) -> list[dict]:
@@ -140,10 +159,15 @@ async def codex_run_parallel(
     return await run_parallel(cwd, tasks, max_parallel=max_parallel, commit=commit, model=model, timeout_sec=timeout_sec)
 
 
-async def codex_review_branch(working_dir: str, branch: str, max_chars: int = 40000) -> dict:
-    """Lấy diff của một nhánh (ví dụ codex/xuat-csv) so với điểm nó tách khỏi HEAD, giống xem một PR."""
+async def codex_review_branch(
+    working_dir: str, branch: str, paths: list[str] | None = None, max_chars: int = DIFF_CHARS
+) -> dict:
+    """Lấy diff của một nhánh (ví dụ codex/xuat-csv) so với điểm nó tách khỏi HEAD, giống xem một PR.
+
+    Như codex_review_changes: diff dài hơn `max_chars` thì chỉ trả `diff_stat`; xem tiếp bằng `paths`.
+    """
     cwd = check_dir(working_dir)
-    return await branch_diff(await wt.repo_root(cwd), branch, max_chars)
+    return await branch_diff(await wt.repo_root(cwd), branch, max_chars, paths=paths, overflow="stat")
 
 
 async def codex_worktree_cleanup(working_dir: str, names: list[str] | None = None, force: bool = False) -> dict:

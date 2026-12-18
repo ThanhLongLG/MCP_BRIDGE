@@ -17,6 +17,20 @@ def check_dir(working_dir: str) -> Path:
     return path
 
 
+def clip(text: str, limit: int) -> str:
+    """Rút gọn văn bản trả về cho Claude: giữ đầu và cuối, bỏ khúc giữa.
+
+    Giữ phần cuối vì báo cáo của Codex để mục quan trọng nhất ở cuối
+    ("Problems / questions for the planner", dòng VERDICT của reviewer).
+    """
+    if len(text) <= limit:
+        return text
+    head = limit * 2 // 5
+    tail = limit - head
+    cut = len(text) - head - tail
+    return f"{text[:head]}\n\n[... bỏ {cut} ký tự ở giữa, bản đầy đủ trong report_log ...]\n\n{text[-tail:]}"
+
+
 def save_log(cwd: Path, kind: str, content: str, ext: str = "md") -> str:
     log_dir = cwd / LOG_DIR_NAME
     log_dir.mkdir(exist_ok=True)

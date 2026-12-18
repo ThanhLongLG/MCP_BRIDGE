@@ -12,13 +12,12 @@ import time
 from pathlib import Path
 
 from .codex import codex_exec
-from .config import DEFAULT_TIMEOUT, TEAM_MAX_CODEX_CALLS, TEAM_MAX_ROUNDS, TEAM_MAX_SEC
+from .config import DEFAULT_TIMEOUT, REPORT_CHARS, TEAM_MAX_CODEX_CALLS, TEAM_MAX_ROUNDS, TEAM_MAX_SEC
 from .git import changed_paths, file_hashes, fingerprint, git_diff, git_summary, is_git_repo
 from .roles import IMPLEMENTER, REVIEWER, TESTER, Role, is_test_path, reviewer_approved
 from .verify import parse_cmd, run_verify
-from .workspace import save_log
+from .workspace import clip, save_log
 
-REPORT_CHARS = 1500  # báo cáo trả về cho Claude được cắt ngắn; bản đầy đủ nằm trong log
 REVIEW_DIFF_CHARS = 20000
 
 
@@ -84,7 +83,7 @@ async def run_team(
             {
                 "role": role.name,
                 "exit_code": res["exit_code"],
-                "report": res["codex_report"][:REPORT_CHARS],
+                "report": clip(res["codex_report"], REPORT_CHARS),
                 "report_log": log,
                 **({"errors": res["errors"]} if res["errors"] else {}),
                 **({"stderr_tail": res["stderr_tail"]} if res["stderr_tail"] else {}),
@@ -158,7 +157,8 @@ async def run_team(
             if res is None:
                 break
             rv = {"approved": reviewer_approved(res["codex_report"]), "report": res["codex_report"]}
-            rnd["review"] = {"approved": rv["approved"], "report": rv["report"][:REPORT_CHARS]}
+            # Báo cáo reviewer đã có trong `steps`; ở đây chỉ ghi kết luận để khỏi trả về hai lần.
+            rnd["review"] = {"approved": rv["approved"], "step": len(out["steps"]) - 1}
 
         if v["passed"] and (rv is None or rv["approved"] is True):
             out["status"] = "passed"
