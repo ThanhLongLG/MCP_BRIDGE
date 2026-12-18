@@ -86,3 +86,27 @@ async def fingerprint(cwd: Path) -> str:
     """Dấu vân tay của toàn bộ thay đổi hiện tại: giống nhau nghĩa là không có gì mới."""
     paths = await changed_paths(cwd)
     return hashlib.sha1(json.dumps(file_hashes(cwd, sorted(paths))).encode()).hexdigest()
+
+
+async def branch_files(repo: Path, base: str, branch: str) -> list[str]:
+    """File khác nhau giữa commit `base` và nhánh `branch`."""
+    _, out, _ = await run(["git", "-c", "core.quotepath=off", "diff", "--name-only", f"{base}..{branch}"], repo)
+    return [p for p in out.strip().splitlines() if p and not _is_junk(p)]
+
+
+async def branch_diff(repo: Path, branch: str, max_chars: int) -> dict:
+    """Diff của nhánh so với điểm nó tách ra từ HEAD hiện tại (như một PR)."""
+    code, base, err = await run(["git", "merge-base", "HEAD", branch], repo)
+    if code != 0:
+        raise ValueError(f"Không tìm thấy nhánh {branch} hoặc điểm chung với HEAD: {err.strip()}")
+    base = base.strip()
+    _, diff, _ = await run(["git", "diff", f"{base}..{branch}"], repo)
+    _, log, _ = await run(["git", "log", "--oneline", f"{base}..{branch}"], repo)
+    return {
+        "branch": branch,
+        "base": base,
+        "commits": log.strip().splitlines(),
+        "files": await branch_files(repo, base, branch),
+        "diff": diff[:max_chars],
+        "truncated": len(diff) > max_chars,
+    }
