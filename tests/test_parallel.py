@@ -39,7 +39,7 @@ class FakeCodex:
     def __init__(self, delay: float = 0.2):
         self.delay, self.running, self.peak, self.calls = delay, 0, 0, 0
 
-    async def __call__(self, prompt, cwd, sandbox, model, timeout, resume_session=None):
+    async def __call__(self, prompt, cwd, sandbox, model, timeout, resume_session=None, effort=None):
         self.running += 1
         self.peak = max(self.peak, self.running)
         self.calls += 1

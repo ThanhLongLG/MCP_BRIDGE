@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from .codex import codex_exec
+from .codex import codex_exec, model_args
 from . import worktree as wt
 from .config import (
     DEFAULT_TIMEOUT,
@@ -17,6 +17,7 @@ from .config import (
 )
 from .git import branch_diff, git_diff, git_summary
 from .parallel import ParallelTask, run_parallel
+from .roles import RoleName, RoleSetting
 from .team import run_team
 from .workspace import check_dir, clip, list_logs, save_log
 
@@ -27,6 +28,7 @@ async def codex_run_plan(
     sandbox: Literal["read-only", "workspace-write"] = "workspace-write",
     model: str | None = None,
     timeout_sec: int = DEFAULT_TIMEOUT,
+    reasoning_effort: str | None = None,
 ) -> dict:
     """Giao một kế hoạch cho Codex CLI thực hiện trong `working_dir` và chờ kết quả.
 
@@ -38,10 +40,14 @@ async def codex_run_plan(
     (dùng cho codex_followup), và danh sách file thay đổi.
     Sau đó nên gọi `codex_review_changes` để tự kiểm tra diff trước khi báo người dùng.
     sandbox="read-only" dùng khi chỉ muốn Codex phân tích, không sửa file.
+    Model và mức suy luận: bỏ trống = dùng mặc định của Codex (model mới nhất, effort trong cấu hình
+    Codex, thường là medium). Chỉ đặt khi người dùng yêu cầu.
+    `reasoning_effort`: ví dụ low | medium | high.
     """
     cwd = check_dir(working_dir)
+    model_args(model, reasoning_effort)
     plan_path = save_log(cwd, "plan", plan)
-    result = await codex_exec(PLAN_HEADER + plan, cwd, sandbox, model, timeout_sec)
+    result = await codex_exec(PLAN_HEADER + plan, cwd, sandbox, model, timeout_sec, effort=reasoning_effort)
     result["report_log"] = save_log(cwd, "report", result["codex_report"])
     result["codex_report"] = clip(result["codex_report"], REPORT_CHARS)
     result["plan_log"] = plan_path
@@ -56,16 +62,21 @@ async def codex_followup(
     sandbox: Literal["read-only", "workspace-write"] = "workspace-write",
     model: str | None = None,
     timeout_sec: int = DEFAULT_TIMEOUT,
+    reasoning_effort: str | None = None,
 ) -> dict:
     """Gửi phản hồi/chỉnh sửa tiếp cho Codex trong CÙNG phiên (Codex nhớ ngữ cảnh trước đó).
 
     Dùng sau khi review diff: nêu cụ thể chỗ sai (file, dòng, lý do) và việc cần sửa,
     hoặc trả lời câu hỏi trong mục "Problems / questions for the planner" của báo cáo.
-    Nếu codex_run_plan đã chọn `model`, truyền lại cùng model để Codex không đổi model giữa chừng.
+    Nếu codex_run_plan đã chọn `model` / `reasoning_effort`, truyền lại giống vậy để Codex không đổi
+    giữa chừng (có thể tăng effort khi Codex làm sai nhiều lần).
     """
     cwd = check_dir(working_dir)
     save_log(cwd, "followup", message)
-    result = await codex_exec(message, cwd, sandbox, model, timeout_sec, resume_session=session_id)
+    model_args(model, reasoning_effort)
+    result = await codex_exec(
+        message, cwd, sandbox, model, timeout_sec, resume_session=session_id, effort=reasoning_effort
+    )
     result["report_log"] = save_log(cwd, "report", result["codex_report"])
     result["codex_report"] = clip(result["codex_report"], REPORT_CHARS)
     result.update(await git_summary(cwd))
@@ -102,6 +113,8 @@ async def codex_run_team(
     max_codex_calls: int = TEAM_MAX_CODEX_CALLS,
     model: str | None = None,
     timeout_sec: int = DEFAULT_TIMEOUT,
+    reasoning_effort: str | None = None,
+    role_settings: dict[RoleName, RoleSetting] | None = None,
 ) -> dict:
     """Giao một mục tiêu cho NHÓM Codex chia vai và tự lặp tới khi đạt, có giới hạn.
 
@@ -119,6 +132,11 @@ async def codex_run_team(
     stuck_same_failure | tester_touched_source | verify_timeout | final_verify_failed |
     codex_budget_exhausted | time_budget_exhausted | <role>_failed | no_session_id.
     Luôn tự xem lại `rounds` và diff trước khi báo người dùng; dù status là passed cũng vậy.
+    Model và mức suy luận: bỏ trống = dùng mặc định của Codex (model mới nhất, effort trong cấu hình
+    Codex, thường là medium). Chỉ đặt khi người dùng yêu cầu.
+    `role_settings` chọn riêng cho từng vai, ví dụ
+    {"reviewer": {"reasoning_effort": "low"}, "implementer": {"reasoning_effort": "high"}};
+    vai không ghi thì dùng `model` / `reasoning_effort` chung.
     """
     cwd = check_dir(working_dir)
     return await run_team(
@@ -133,6 +151,8 @@ async def codex_run_team(
         max_codex_calls=max(1, max_codex_calls),
         model=model,
         timeout_sec=timeout_sec,
+        reasoning_effort=reasoning_effort,
+        role_settings=role_settings,
     )
 
 
@@ -143,6 +163,8 @@ async def codex_run_parallel(
     commit: bool = True,
     model: str | None = None,
     timeout_sec: int = DEFAULT_TIMEOUT,
+    reasoning_effort: str | None = None,
+    role_settings: dict[RoleName, RoleSetting] | None = None,
 ) -> dict:
     """Chạy nhiều việc ĐỘC LẬP cùng lúc, mỗi việc trong một git worktree + nhánh `codex/<tên>` riêng.
 
@@ -154,9 +176,19 @@ async def codex_run_parallel(
 
     Server KHÔNG merge. Sau đó: xem `overlapping_files` (nguy cơ xung đột), review từng nhánh bằng
     codex_review_branch, hỏi người dùng trước khi merge, rồi gọi codex_worktree_cleanup.
+    `model`, `reasoning_effort`, `role_settings`: như codex_run_team.
     """
     cwd = check_dir(working_dir)
-    return await run_parallel(cwd, tasks, max_parallel=max_parallel, commit=commit, model=model, timeout_sec=timeout_sec)
+    return await run_parallel(
+        cwd,
+        tasks,
+        max_parallel=max_parallel,
+        commit=commit,
+        model=model,
+        timeout_sec=timeout_sec,
+        reasoning_effort=reasoning_effort,
+        role_settings=role_settings,
+    )
 
 
 async def codex_review_branch(

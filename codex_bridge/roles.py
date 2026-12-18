@@ -6,8 +6,30 @@ Lời dặn (header) viết bằng tiếng Anh vì gửi cho Codex, giống PLAN
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Literal
+
+from pydantic import BaseModel, Field
 
 from .config import PLAN_HEADER, TEAM_MAX_NEW_TESTS
+
+RoleName = Literal["implementer", "tester", "reviewer"]
+
+
+class RoleSetting(BaseModel):
+    """Model / mức suy luận riêng cho một vai. Bỏ trống = dùng `model` / `reasoning_effort` chung."""
+
+    model: str | None = Field(None, description="Tên model Codex cho vai này.")
+    reasoning_effort: str | None = Field(None, description="Mức suy luận cho vai này, ví dụ low | medium | high.")
+
+
+def pick_settings(
+    role: str, role_settings: dict | None, model: str | None, effort: str | None
+) -> tuple[str | None, str | None]:
+    """Thứ tự ưu tiên: cài đặt riêng của vai > tham số chung > biến môi trường > mặc định của Codex."""
+    s = (role_settings or {}).get(role)
+    if s is None:
+        return model, effort
+    return s.model or model, s.reasoning_effort or effort
 
 
 @dataclass(frozen=True)
