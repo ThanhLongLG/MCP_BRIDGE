@@ -1,0 +1,38 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pytest:
+    # Test dùng Codex giả: không cần Codex CLI, không tốn hạn mức.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest  # môi trường dev chính
+            python: "3.12"
+          - os: ubuntu-latest
+            python: "3.10"  # phiên bản thấp nhất README hỗ trợ
+          - os: ubuntu-latest
+            python: "3.12"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: python -m pip install -r requirements.txt -r requirements-dev.txt
+      - run: python -m pytest -q
