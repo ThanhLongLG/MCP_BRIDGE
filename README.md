@@ -29,7 +29,9 @@ Bạn ──► Claude: đọc code, chia việc, viết plan
 
 Mọi plan và báo cáo được lưu vào `<dự án>/.codex-bridge/` (đã tự gitignore).
 
-## Cài đặt (Windows)
+## Cài đặt
+
+Đã thử trên Windows. Các lệnh dưới đây tự lấy đường dẫn của thư mục đang đứng, nên repo đặt ở đâu cũng được; chỉ cần thay `<thư mục dự án>` bằng thư mục chứa các dự án bạn muốn Codex làm việc (ví dụ `D:\Projects` hoặc `~/projects`).
 
 1. **Cài Codex CLI và đăng nhập**
    ```powershell
@@ -37,25 +39,35 @@ Mọi plan và báo cáo được lưu vào `<dự án>/.codex-bridge/` (đã t�
    codex login
    codex exec "say hi"      # thử xem chạy được không
    ```
-2. **Cài thư viện Python** (Python 3.10+)
+2. **Tải repo và cài thư viện Python** (Python 3.10+)
    ```powershell
-   cd D:\HOC\codex-bridge
+   git clone https://github.com/ThanhLongLG/MCP_BRIDGE.git codex-bridge
+   cd codex-bridge
    python -m venv .venv
    .venv\Scripts\pip install -r requirements.txt
    ```
-3. **Đăng ký với Claude Code**
+   macOS/Linux: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`
+3. **Đăng ký với Claude Code** (chạy ngay trong thư mục `codex-bridge`)
+
+   Windows (PowerShell):
    ```powershell
-   claude mcp add codex-bridge --scope user -- D:\HOC\codex-bridge\.venv\Scripts\python.exe D:\HOC\codex-bridge\server.py
+   claude mcp add codex-bridge --scope user -e CODEX_ALLOWED_ROOTS="<thư mục dự án>" -- "$PWD\.venv\Scripts\python.exe" "$PWD\server.py"
    claude mcp list
    ```
-   **Hoặc với Claude Desktop**: mở `%APPDATA%\Claude\claude_desktop_config.json`:
+   macOS/Linux (chưa thử):
+   ```bash
+   claude mcp add codex-bridge --scope user -e CODEX_ALLOWED_ROOTS="<thư mục dự án>" -- "$PWD/.venv/bin/python" "$PWD/server.py"
+   ```
+   `claude mcp list` phải thấy `codex-bridge` ở trạng thái connected. Nếu dời thư mục repo đi chỗ khác thì phải đăng ký lại.
+
+   **Hoặc với Claude Desktop**: mở `%APPDATA%\Claude\claude_desktop_config.json` (macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`), thay `<repo>` bằng đường dẫn đầy đủ tới thư mục `codex-bridge` trên máy bạn. Trong JSON, dấu `\` của Windows phải viết thành `\\`.
    ```json
    {
      "mcpServers": {
        "codex-bridge": {
-         "command": "D:\\HOC\\codex-bridge\\.venv\\Scripts\\python.exe",
-         "args": ["D:\\HOC\\codex-bridge\\server.py"],
-         "env": { "CODEX_ALLOWED_ROOTS": "D:\\HOC" }
+         "command": "<repo>\\.venv\\Scripts\\python.exe",
+         "args": ["<repo>\\server.py"],
+         "env": { "CODEX_ALLOWED_ROOTS": "<thư mục dự án>" }
        }
      }
    }
@@ -100,9 +112,9 @@ implementer làm theo plan ─► tester viết test ─► server chạy verify
 ### Chạy song song: `codex_run_parallel`
 
 ```
-D:\HOC\ban-hang\                       main (không bị đụng vào)
-D:\HOC\ban-hang.codex-wt\dang-nhap\   nhánh codex/dang-nhap  ◄── Codex 1 ┐ cùng lúc
-D:\HOC\ban-hang.codex-wt\xuat-csv\    nhánh codex/xuat-csv   ◄── Codex 2 ┘ (tối đa CODEX_MAX_PARALLEL)
+ban-hang/                       main (không bị đụng vào)
+ban-hang.codex-wt/dang-nhap/   nhánh codex/dang-nhap  ◄── Codex 1 ┐ cùng lúc
+ban-hang.codex-wt/xuat-csv/    nhánh codex/xuat-csv   ◄── Codex 2 ┘ (tối đa CODEX_MAX_PARALLEL)
 ```
 
 - Chỉ dùng cho các việc **độc lập** (không sửa chung file). Worktree tạo từ commit cuối (HEAD), nên thay đổi chưa commit ở thư mục chính không có trong đó.

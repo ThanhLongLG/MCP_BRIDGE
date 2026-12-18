@@ -103,12 +103,13 @@ codex exec --json -o &lt;tmp&gt;/last_message.md --sandbox workspace-write resum
 <h2>Cần những gì để chạy</h2>
 <p>Đã kiểm tra trên máy này ngày 17/12/2026:</p>
 <div class="need" id="need"></div>
-<h3 style="margin-top:22px">Lệnh cài cho đúng thư mục của bạn</h3>
-<pre style="background:var(--bg);color:var(--ink)"><code>cd D:\HOC\codex-bridge
+<h3 style="margin-top:22px">Lệnh cài (Windows, chạy trong thư mục codex-bridge)</h3>
+<p>Thay <code>&lt;thư mục dự án&gt;</code> bằng thư mục chứa các dự án Codex được phép sửa. <code>$PWD</code> tự lấy đường dẫn repo trên máy bạn.</p>
+<pre style="background:var(--bg);color:var(--ink)"><code>cd codex-bridge
 python -m venv .venv
 .venv\Scripts\pip install -r requirements.txt
 codex login
-claude mcp add codex-bridge --scope user -e CODEX_ALLOWED_ROOTS=D:\HOC -- D:\HOC\codex-bridge\.venv\Scripts\python.exe D:\HOC\codex-bridge\server.py
+claude mcp add codex-bridge --scope user -e CODEX_ALLOWED_ROOTS="&lt;thư mục dự án&gt;" -- "$PWD\.venv\Scripts\python.exe" "$PWD\server.py"
 claude mcp list</code></pre>
 </div></section>
 
