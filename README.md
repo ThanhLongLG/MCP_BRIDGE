@@ -22,6 +22,9 @@ Bạn ──► Claude: đọc code, chia việc, viết plan
 | `codex_review_changes(working_dir)` | Lấy `git diff HEAD` (kể cả thay đổi đã stage) + file mới để Claude review, bỏ qua file rác như `__pycache__/` |
 | `codex_history(working_dir)` | Xem lại các plan/báo cáo đã lưu |
 | `codex_run_team(goal, plan, working_dir, verify_cmd, ...)` | Giao cho **nhóm Codex chia vai** và tự lặp tới khi đạt (xem bên dưới) |
+| `codex_run_parallel(tasks, working_dir, max_parallel)` | Chạy **nhiều việc độc lập cùng lúc**, mỗi việc một git worktree + nhánh `codex/<tên>` |
+| `codex_review_branch(working_dir, branch)` | Diff của một nhánh `codex/*` so với HEAD, như xem một PR |
+| `codex_worktree_cleanup(working_dir, names, force)` | Gỡ các worktree `codex/*` (giữ nhánh) |
 | Prompt `plan_for_codex` | Quy trình mẫu: lập plan → giao → review → sửa |
 
 Mọi plan và báo cáo được lưu vào `<dự án>/.codex-bridge/` (đã tự gitignore).
@@ -70,6 +73,7 @@ Mọi plan và báo cáo được lưu vào `<dự án>/.codex-bridge/` (đã t�
 | `CODEX_VERIFY_TIMEOUT_SEC` | Thời gian tối đa cho một lần chạy lệnh kiểm tra của `codex_run_team`, mặc định 300 |
 | `CODEX_VERIFY_ALLOW` | Chương trình được dùng làm lệnh kiểm tra, cách nhau bằng dấu phẩy. Mặc định: `pytest,python,python3,py,npm,npx,node,pnpm,yarn,ffprobe,make,cargo,go,dotnet,mvn,gradle` |
 | `CODEX_TEAM_MAX_SEC` | Ngân sách thời gian cho cả một lần chạy nhóm, mặc định 3600 |
+| `CODEX_MAX_PARALLEL` | Số Codex chạy cùng lúc trong `codex_run_parallel`, mặc định 2 |
 
 ## Cách dùng
 
@@ -93,6 +97,20 @@ implementer làm theo plan ─► tester viết test ─► server chạy verify
 - Tự dừng khi: đạt, hết `max_rounds` (3), hết `max_codex_calls` (8), quá giờ, implementer không đổi gì, hoặc lỗi lặp lại y hệt. Lý do nằm ở trường `status`.
 - Mỗi vòng tốn tối đa 2 lượt Codex (reviewer + implementer sửa). Tắt `write_tests` / `review` để tiết kiệm.
 
+### Chạy song song: `codex_run_parallel`
+
+```
+D:\HOC\ban-hang\                       main (không bị đụng vào)
+D:\HOC\ban-hang.codex-wt\dang-nhap\   nhánh codex/dang-nhap  ◄── Codex 1 ┐ cùng lúc
+D:\HOC\ban-hang.codex-wt\xuat-csv\    nhánh codex/xuat-csv   ◄── Codex 2 ┘ (tối đa CODEX_MAX_PARALLEL)
+```
+
+- Chỉ dùng cho các việc **độc lập** (không sửa chung file). Worktree tạo từ commit cuối (HEAD), nên thay đổi chưa commit ở thư mục chính không có trong đó.
+- Việc nào có `verify_cmd` thì chạy bằng nhóm vai như `codex_run_team`; không có thì một Codex.
+- Kết quả mỗi việc được commit lên nhánh riêng (`chore(codex): <tên>`). `overlapping_files` báo file bị nhiều việc cùng sửa (nguy cơ xung đột khi merge).
+- **Server không merge.** Review bằng `codex_review_branch`, tự merge nhánh đạt, rồi `codex_worktree_cleanup`.
+- Chạy song song **nhanh hơn nhưng không rẻ hơn**: các Codex dùng chung hạn mức của tài khoản đang đăng nhập.
+
 Để Claude luôn làm theo quy trình này, chép đoạn trong `CLAUDE.md.example` vào `CLAUDE.md` của dự án.
 
 ## Cấu trúc mã nguồn
@@ -108,7 +126,9 @@ codex_bridge/
   roles.py                các vai (implementer, tester, reviewer): lời dặn + sandbox
   verify.py               chạy lệnh kiểm tra bất kỳ, rút gọn output
   team.py                 vòng lặp nhiều vai và các rào chắn
-  tools.py                5 tool MCP, chỉ ghép các phần trên
+  worktree.py             tạo / commit / gỡ git worktree cho từng việc
+  parallel.py             chạy nhiều việc cùng lúc, báo file trùng
+  tools.py                8 tool MCP, chỉ ghép các phần trên
 tests/                    test bằng Codex giả (không tốn hạn mức)
   prompts.py              prompt plan_for_codex
   app.py                  tạo FastMCP, đăng ký tool + prompt
