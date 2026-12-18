@@ -55,10 +55,55 @@ def test_review_changes_large_diff_returns_stat_then_paths(repo):
 def test_run_plan_clips_report_but_logs_full(repo, monkeypatch):
     long_report = "## Done\n" + "z" * 10000 + "\n## Problems / questions for the planner\n- need X"
 
-    async def fake(prompt, cwd, sandbox, model, timeout, resume_session=None):
+    async def fake(prompt, cwd, sandbox, model, timeout, resume_session=None, effort=None):
         return {"exit_code": 0, "session_id": "s", "codex_report": long_report, "errors": [], "stderr_tail": ""}
 
     monkeypatch.setattr(tools, "codex_exec", fake)
     out = asyncio.run(tools.codex_run_plan("do it", str(repo)))
     assert len(out["codex_report"]) < 2200 and out["codex_report"].endswith("- need X")
     assert Path(out["report_log"]).read_text(encoding="utf-8") == long_report
+
+
+def test_model_args_default_passes_nothing(monkeypatch):
+    from codex_bridge import codex
+
+    monkeypatch.setattr(codex, "DEFAULT_MODEL", None)
+    monkeypatch.setattr(codex, "DEFAULT_EFFORT", None)
+    assert codex.model_args(None, None) == []  # Codex tự dùng model mới nhất + effort mặc định
+    assert codex.model_args("m1", "high") == ["-m", "m1", "-c", "model_reasoning_effort=high"]
+    monkeypatch.setattr(codex, "DEFAULT_EFFORT", "low")
+    assert codex.model_args(None, None) == ["-c", "model_reasoning_effort=low"]
+    with pytest.raises(ValueError):
+        codex.model_args(None, "High!")
+
+
+def _logs(d: Path, month: str, n: int) -> None:
+    for i in range(n):
+        (d / f"{month}01-0000{i:02d}-report.md").write_text("x" * 2000, encoding="utf-8")
+
+
+def test_rotate_logs_zips_old_logs_then_deletes_oldest_archive(tmp_path):
+    import zipfile
+
+    from codex_bridge.workspace import rotate_logs
+
+    _logs(tmp_path, "202610", 10)
+    _logs(tmp_path, "202611", 10)
+    (tmp_path / ".gitignore").write_text("*\n")
+    out = rotate_logs(tmp_path, keep=4, max_mb=100)
+    assert out == {"archived": 16, "deleted_archives": []}
+    loose = sorted(f.name for f in tmp_path.glob("2026*.md"))
+    assert len(loose) == 4 and all(n.startswith("202611") for n in loose)  # giữ file mới nhất
+    assert len(zipfile.ZipFile(tmp_path / "archive-202610.zip").namelist()) == 10
+    assert (tmp_path / ".gitignore").exists()
+
+    out = rotate_logs(tmp_path, keep=4, max_mb=0.000001)  # vượt dung lượng: xoá file nén cũ nhất
+    assert out["deleted_archives"] == ["archive-202610.zip"]
+    assert (tmp_path / "archive-202611.zip").exists()  # luôn giữ file nén mới nhất
+
+
+def test_rotate_logs_waits_for_a_batch(tmp_path):
+    from codex_bridge.workspace import LOG_BATCH, rotate_logs
+
+    _logs(tmp_path, "202612", 4 + LOG_BATCH)
+    assert rotate_logs(tmp_path, keep=4, max_mb=100)["archived"] == 0
