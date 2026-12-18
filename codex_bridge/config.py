@@ -60,3 +60,10 @@ TEAM_MAX_CODEX_CALLS = 8
 TEAM_MAX_NEW_TESTS = 10
 # Ngân sách thời gian cho cả một lần chạy nhóm: hết giờ thì không bắt đầu bước mới.
 TEAM_MAX_SEC = int(os.environ.get("CODEX_TEAM_MAX_SEC", "3600"))
+
+# ---------------------------------------------------------------------------
+# Chạy song song (codex_run_parallel)
+# ---------------------------------------------------------------------------
+# Số Codex chạy cùng lúc. Tất cả dùng chung hạn mức của tài khoản đang đăng nhập.
+MAX_PARALLEL = int(os.environ.get("CODEX_MAX_PARALLEL", "2"))
+MAX_PARALLEL_TASKS = 6  # số việc tối đa trong một lần gọi

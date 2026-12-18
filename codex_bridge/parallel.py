@@ -1,0 +1,140 @@
+"""Chạy nhiều việc song song, mỗi việc trong một git worktree + nhánh `codex/<tên>` riêng.
+
+Server không bao giờ merge: chỉ commit kết quả lên nhánh riêng để Claude/người dùng review.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from pathlib import Path
+
+from pydantic import BaseModel, Field
+
+from . import worktree as wt
+from .codex import codex_exec
+from .config import DEFAULT_TIMEOUT, MAX_PARALLEL, MAX_PARALLEL_TASKS, PLAN_HEADER
+from .git import branch_files, changed_paths
+from .team import run_team
+from .verify import parse_cmd
+from .workspace import save_log
+
+REPORT_CHARS = 1500
+
+
+class ParallelTask(BaseModel):
+    name: str = Field(description="Tên ngắn, duy nhất; thành tên nhánh codex/<tên> và tên thư mục worktree.")
+    plan: str = Field(description="Plan đầy đủ cho việc này (mục tiêu, bối cảnh, các bước, tiêu chí xong).")
+    goal: str = Field("", description="Mục tiêu 1 câu (dùng khi có verify_cmd). Để trống = dùng name.")
+    verify_cmd: str | None = Field(
+        None, description="Có lệnh kiểm tra thì việc chạy bằng nhóm vai (như codex_run_team); không có thì một Codex."
+    )
+    quick_verify_cmd: str | None = None
+
+
+async def run_parallel(
+    cwd: Path,
+    tasks: list[ParallelTask],
+    max_parallel: int = MAX_PARALLEL,
+    commit: bool = True,
+    model: str | None = None,
+    timeout_sec: int = DEFAULT_TIMEOUT,
+) -> dict:
+    if not tasks:
+        raise ValueError("Cần ít nhất một việc.")
+    if len(tasks) > MAX_PARALLEL_TASKS:
+        raise ValueError(f"Tối đa {MAX_PARALLEL_TASKS} việc mỗi lần gọi; chia thành nhiều đợt.")
+    slugs = [wt.slug(t.name) for t in tasks]
+    if len(set(slugs)) != len(slugs):
+        raise ValueError(f"Tên việc bị trùng sau khi chuẩn hoá: {slugs}")
+    for t in tasks:  # kiểm tra lệnh trước khi tạo worktree hay tốn lượt Codex
+        for c in (t.verify_cmd, t.quick_verify_cmd):
+            if c:
+                parse_cmd(c)
+
+    repo = await wt.repo_root(cwd)
+    base = await wt.head_commit(repo)
+    warnings = []
+    if await changed_paths(repo):
+        warnings.append(
+            "Thư mục chính có thay đổi chưa commit: các worktree tạo từ HEAD nên KHÔNG có những thay đổi đó."
+        )
+
+    # Tạo worktree tuần tự (git khoá metadata); lỗi ở giữa thì dọn những cái đã tạo.
+    made: list[tuple[ParallelTask, Path, str]] = []
+    try:
+        for t in tasks:
+            path, branch = await wt.create(repo, t.name, base)
+            made.append((t, path, branch))
+    except Exception:
+        for _, path, _ in made:
+            await wt.remove(repo, str(path), force=True)
+        raise
+
+    sem = asyncio.Semaphore(max(1, max_parallel))
+    t0 = time.monotonic()
+
+    async def one(t: ParallelTask, path: Path, branch: str) -> dict:
+        item = {"name": t.name, "branch": branch, "worktree": str(path)}
+        async with sem:
+            started = time.monotonic()
+            try:
+                if t.verify_cmd:
+                    res = await run_team(
+                        t.goal or t.name,
+                        t.plan,
+                        path,
+                        t.verify_cmd,
+                        quick_verify_cmd=t.quick_verify_cmd,
+                        model=model,
+                        timeout_sec=timeout_sec,
+                    )
+                    item.update(
+                        status=res["status"],
+                        codex_calls=res["codex_calls"],
+                        report=(res["steps"][-1]["report"] if res["steps"] else ""),
+                        rounds=len(res["rounds"]),
+                    )
+                else:
+                    res = await codex_exec(PLAN_HEADER + t.plan, path, "workspace-write", model, timeout_sec)
+                    item.update(
+                        status="done" if res["exit_code"] == 0 else "codex_failed",
+                        codex_calls=1,
+                        session_id=res["session_id"],
+                        report=res["codex_report"][:REPORT_CHARS],
+                        **({"errors": res["errors"]} if res["errors"] else {}),
+                        **({"stderr_tail": res["stderr_tail"]} if res["stderr_tail"] else {}),
+                    )
+                item["report_log"] = save_log(repo, f"parallel-{wt.slug(t.name)}-report", item.get("report", ""))
+                if commit:
+                    sha = await wt.commit_all(path, f"chore(codex): {t.name}")
+                    item["commit"] = sha
+                    item["files"] = await branch_files(repo, base, branch) if sha else []
+                else:
+                    item["files"] = await changed_paths(path)
+            except Exception as e:  # một việc lỗi không làm hỏng các việc khác
+                item.update(status="error", error=f"{type(e).__name__}: {e}")
+            item["elapsed_sec"] = round(time.monotonic() - started)
+        return item
+
+    results = await asyncio.gather(*(one(*m) for m in made))
+
+    owners: dict[str, list[str]] = {}
+    for r in results:
+        for f in r.get("files", []):
+            owners.setdefault(f, []).append(r["name"])
+    overlap = {f: names for f, names in owners.items() if len(names) > 1}
+    if overlap:
+        warnings.append("Nhiều việc cùng sửa một file: merge các nhánh này có thể bị xung đột.")
+
+    return {
+        "repo": str(repo),
+        "base": base,
+        "max_parallel": max(1, max_parallel),
+        "codex_calls": sum(r.get("codex_calls", 0) for r in results),
+        "elapsed_sec": round(time.monotonic() - t0),
+        "tasks": results,
+        "overlapping_files": overlap,
+        "warnings": warnings,
+        "next": "Review từng nhánh bằng codex_review_branch, merge nhánh đạt, rồi codex_worktree_cleanup.",
+    }
