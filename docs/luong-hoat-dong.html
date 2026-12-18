@@ -185,8 +185,8 @@ document.getElementById('chain').innerHTML=C.map(([a,b])=>`<div><b>${a}</b><span
 
 const T=[
 ["codex_run_plan","plan, working_dir, sandbox, model, timeout_sec","Lưu plan, chạy codex exec, lưu báo cáo, git status","exit_code, session_id, codex_report, errors, file đổi, đường dẫn log"],
-["codex_followup","session_id, message, working_dir","Chạy codex exec resume trong cùng phiên","Giống trên (không có plan_log)"],
-["codex_review_changes","working_dir, max_chars","git diff và git ls-files --others","diff, truncated, untracked_files"],
+["codex_followup","session_id, message, working_dir, model","Chạy codex exec resume trong cùng phiên","Giống trên (không có plan_log)"],
+["codex_review_changes","working_dir, max_chars","git diff HEAD và git ls-files --others, lọc file rác","diff, truncated, untracked_files, ignored_junk_files"],
 ["codex_history","working_dir, limit","Đọc các file .md mới nhất trong .codex-bridge","Tên file + 500 ký tự đầu"],
 ["plan_for_codex (prompt)","task, working_dir","Sinh sẵn đoạn hướng dẫn 6 bước","Văn bản prompt để Claude làm theo"]
 ];
@@ -206,8 +206,6 @@ document.getElementById('need').innerHTML=N.map(([s,a,b])=>`<div><h3><span class
 
 const W=[
 "Claude bị chặn trong lúc Codex chạy: một lần gọi có thể kéo dài tới 30 phút (CODEX_TIMEOUT_SEC). Không có tiến độ giữa chừng, chỉ có kết quả cuối.",
-"<code>codex_followup</code> không nhận tham số model, nên lần sửa tiếp dùng model mặc định của Codex chứ không theo model đã chọn ở <code>codex_run_plan</code> (trừ khi đặt CODEX_MODEL).",
-"<code>codex_review_changes</code> chạy <code>git diff</code> không kèm <code>HEAD</code>, nên thay đổi đã <code>git add</code> sẽ không hiện ra. Bình thường Codex không stage nên ít gặp.",
 "Nếu Codex không in sự kiện <code>thread.started</code>/<code>session.created</code> (đổi định dạng ở bản mới), session_id sẽ là None và followup không dùng được. Nên chạy thử một lần để chắc.",
 "Server không cho chọn <code>danger-full-access</code>: kiểu Literal chỉ có read-only và workspace-write. Đây là chủ ý an toàn.",
 "Lỗi và stderr chỉ trả về khi exit code khác 0, và chỉ 2000 ký tự cuối."

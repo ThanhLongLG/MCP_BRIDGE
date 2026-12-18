@@ -18,8 +18,8 @@ Bạn ──► Claude: đọc code, chia việc, viết plan
 | Tool | Việc làm |
 |---|---|
 | `codex_run_plan(plan, working_dir, sandbox, model)` | Gửi plan cho Codex (`codex exec`), chờ xong, trả về báo cáo + `session_id` + file đã đổi |
-| `codex_followup(session_id, message, working_dir)` | Nhắn tiếp trong cùng phiên Codex (`codex exec resume`) |
-| `codex_review_changes(working_dir)` | Lấy `git diff` + file mới để Claude review |
+| `codex_followup(session_id, message, working_dir, model)` | Nhắn tiếp trong cùng phiên Codex (`codex exec resume`); truyền lại `model` nếu lần đầu có chọn |
+| `codex_review_changes(working_dir)` | Lấy `git diff HEAD` (kể cả thay đổi đã stage) + file mới để Claude review, bỏ qua file rác như `__pycache__/` |
 | `codex_history(working_dir)` | Xem lại các plan/báo cáo đã lưu |
 | Prompt `plan_for_codex` | Quy trình mẫu: lập plan → giao → review → sửa |
 
