@@ -107,3 +107,11 @@ def test_rotate_logs_waits_for_a_batch(tmp_path):
 
     _logs(tmp_path, "202612", 4 + LOG_BATCH)
     assert rotate_logs(tmp_path, keep=4, max_mb=100)["archived"] == 0
+
+
+def test_save_log_never_overwrites_same_second(tmp_path):
+    from codex_bridge.workspace import save_log
+
+    paths = [save_log(tmp_path, "report", f"r{i}") for i in range(3)]  # cùng giây, cùng loại
+    assert len(set(paths)) == 3
+    assert [Path(p).read_text(encoding="utf-8") for p in paths] == ["r0", "r1", "r2"]

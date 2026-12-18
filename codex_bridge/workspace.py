@@ -42,13 +42,23 @@ def save_log(cwd: Path, kind: str, content: str, ext: str = "md") -> str:
     gitignore = log_dir / ".gitignore"
     if not gitignore.exists():
         gitignore.write_text("*\n", encoding="utf-8")
-    name = f"{datetime.now():%Y%m%d-%H%M%S}-{kind}.{ext}"
-    (log_dir / name).write_text(content, encoding="utf-8")
+    stem = f"{datetime.now():%Y%m%d-%H%M%S}-{kind}"
+    path = log_dir / f"{stem}.{ext}"
+    i = 1
+    while True:
+        try:
+            # "x": chỉ tạo file mới, không bao giờ ghi đè log khác cùng giây (chạy song song)
+            with path.open("x", encoding="utf-8") as f:
+                f.write(content)
+            break
+        except FileExistsError:
+            path = log_dir / f"{stem}-{i}.{ext}"
+            i += 1
     try:
         rotate_logs(log_dir)
     except OSError:
         pass  # dọn log không bao giờ được làm hỏng tool
-    return str(log_dir / name)
+    return str(path)
 
 
 def rotate_logs(log_dir: Path, keep: int | None = None, max_mb: float | None = None) -> dict:
