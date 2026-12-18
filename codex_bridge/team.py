@@ -1,0 +1,197 @@
+"""Vòng lặp nhiều vai: implementer -> (tester) -> kiểm tra -> (reviewer) -> sửa lại, có rào chắn.
+
+Server tự chạy lệnh kiểm tra (không tốn lượt Codex). Mỗi vòng tốn tối đa 2 lượt Codex
+(reviewer + implementer sửa), cộng 1-2 lượt ở đầu (implementer, tester).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import time
+from pathlib import Path
+
+from .codex import codex_exec
+from .config import DEFAULT_TIMEOUT, TEAM_MAX_CODEX_CALLS, TEAM_MAX_ROUNDS, TEAM_MAX_SEC
+from .git import changed_paths, file_hashes, fingerprint, git_diff, git_summary, is_git_repo
+from .roles import IMPLEMENTER, REVIEWER, TESTER, Role, is_test_path, reviewer_approved
+from .verify import parse_cmd, run_verify
+from .workspace import save_log
+
+REPORT_CHARS = 1500  # báo cáo trả về cho Claude được cắt ngắn; bản đầy đủ nằm trong log
+REVIEW_DIFF_CHARS = 20000
+
+
+def _failure_signature(verify: dict, review: dict | None) -> str:
+    """Bỏ số đo thời gian (0.01s, 1.2 sec...) để hai lần lỗi giống nhau cho cùng một chữ ký."""
+    text = "" if verify["passed"] else verify["output_tail"]
+    text += (review or {}).get("report", "")
+    text = re.sub(r"\d+(\.\d+)?\s*(s|sec|ms|seconds)\b", "", text)
+    return hashlib.sha1(text.encode("utf-8")).hexdigest()
+
+
+async def run_team(
+    goal: str,
+    plan: str,
+    cwd: Path,
+    verify_cmd: str,
+    quick_verify_cmd: str | None = None,
+    write_tests: bool = True,
+    review: bool = True,
+    max_rounds: int = TEAM_MAX_ROUNDS,
+    max_codex_calls: int = TEAM_MAX_CODEX_CALLS,
+    model: str | None = None,
+    timeout_sec: int = DEFAULT_TIMEOUT,
+) -> dict:
+    # Kiểm tra lệnh trước khi tốn lượt Codex nào.
+    parse_cmd(verify_cmd)
+    if quick_verify_cmd:
+        parse_cmd(quick_verify_cmd)
+
+    t0 = time.monotonic()
+    task = f"## Goal\n{goal}\n\n## Plan\n{plan}\n"
+    git = await is_git_repo(cwd)
+    out: dict = {
+        "status": "running",
+        "codex_calls": 0,
+        "sessions": {},
+        "steps": [],
+        "rounds": [],
+        "plan_log": save_log(cwd, "team-plan", f"{task}\n## Verify\n{verify_cmd}\n"),
+    }
+    if not git:
+        out["note"] = "Không phải git repo: không phát hiện được 'bị kẹt' và không kiểm tra được tester sửa file nào."
+
+    def budget_reason() -> str | None:
+        if out["codex_calls"] >= max_codex_calls:
+            return "codex_budget_exhausted"
+        if time.monotonic() - t0 > TEAM_MAX_SEC:
+            return "time_budget_exhausted"
+        return None
+
+    async def call(role: Role, prompt: str, resume: str | None = None) -> dict | None:
+        """Gọi Codex cho một vai. Trả None (và đặt status) nếu hết ngân sách hoặc Codex lỗi."""
+        reason = budget_reason()
+        if reason:
+            out["status"] = reason
+            return None
+        res = await codex_exec(prompt, cwd, role.sandbox, model, timeout_sec, resume_session=resume)
+        out["codex_calls"] += 1
+        log = save_log(cwd, f"{role.name}-report", res["codex_report"])
+        if res.get("session_id"):
+            out["sessions"].setdefault(role.name, res["session_id"])
+        out["steps"].append(
+            {
+                "role": role.name,
+                "exit_code": res["exit_code"],
+                "report": res["codex_report"][:REPORT_CHARS],
+                "report_log": log,
+                **({"errors": res["errors"]} if res["errors"] else {}),
+                **({"stderr_tail": res["stderr_tail"]} if res["stderr_tail"] else {}),
+            }
+        )
+        if res["exit_code"] != 0:
+            out["status"] = f"{role.name}_failed"
+            return None
+        return res
+
+    async def finish() -> dict:
+        if git:
+            out.update(await git_summary(cwd))
+        out["elapsed_sec"] = round(time.monotonic() - t0)
+        return out
+
+    # 1. Implementer làm theo plan.
+    impl = await call(IMPLEMENTER, IMPLEMENTER.header + task)
+    if impl is None:
+        return await finish()
+
+    # 2. Tester chỉ viết test; sửa file nguồn là dừng ngay.
+    if write_tests:
+        before = file_hashes(cwd, await changed_paths(cwd)) if git else {}
+        changed = ", ".join(before) or "(unknown)"
+        prompt = (
+            f"{TESTER.header}\n{task}\n## Files changed by the implementer\n{changed}\n\n"
+            f"## Implementer report\n{impl['codex_report']}\n"
+        )
+        if await call(TESTER, prompt) is None:
+            return await finish()
+        if git:
+            after_paths = await changed_paths(cwd)
+            after = file_hashes(cwd, after_paths)
+            touched = [p for p in set(before) | set(after) if before.get(p) != after.get(p)]
+            source = sorted(p for p in touched if not is_test_path(p))
+            if source:
+                out["status"] = "tester_touched_source"
+                out["tester_source_files"] = source
+                return await finish()
+
+    # 3. Vòng lặp: kiểm tra -> review -> sửa.
+    last_fp, last_sig = None, None
+    for r in range(1, max_rounds + 1):
+        rnd: dict = {"round": r}
+        out["rounds"].append(rnd)
+        if git:
+            fp = await fingerprint(cwd)
+            if fp == last_fp:
+                out["status"] = "stuck_no_changes"
+                break
+            last_fp = fp
+
+        v = await run_verify(quick_verify_cmd or verify_cmd, cwd, label=f"verify-r{r}")
+        rnd["verify"] = v
+        if v["timed_out"]:
+            out["status"] = "verify_timeout"
+            break
+
+        rv = None
+        if review:
+            d = await git_diff(cwd, REVIEW_DIFF_CHARS) if git else {}
+            prompt = (
+                f"{REVIEWER.header}\n{task}\n## Verification\n`{v['cmd']}` -> "
+                f"{'PASSED' if v['passed'] else 'FAILED'}\n```\n{v['output_tail']}\n```\n"
+            )
+            if d.get("diff") is not None:
+                prompt += f"\n## Diff (git diff HEAD)\n```diff\n{d['diff']}\n```\n"
+                prompt += f"Untracked files: {', '.join(d['untracked_files']) or 'none'}\n"
+            res = await call(REVIEWER, prompt)
+            if res is None:
+                break
+            rv = {"approved": reviewer_approved(res["codex_report"]), "report": res["codex_report"]}
+            rnd["review"] = {"approved": rv["approved"], "report": rv["report"][:REPORT_CHARS]}
+
+        if v["passed"] and (rv is None or rv["approved"] is True):
+            out["status"] = "passed"
+            break
+        if r == max_rounds:
+            out["status"] = "max_rounds_reached"
+            break
+        sig = _failure_signature(v, rv)
+        if sig == last_sig:
+            out["status"] = "stuck_same_failure"
+            break
+        last_sig = sig
+
+        resume = out["sessions"].get("implementer")
+        if not resume:
+            out["status"] = "no_session_id"
+            break
+        feedback = "The planner ran checks on your work. Fix the problems below, change nothing else, "
+        feedback += "then reply with the same 4-section report.\n"
+        if not v["passed"]:
+            feedback += f"\n## Verification failed: `{v['cmd']}` (exit {v['exit_code']})\n```\n{v['output_tail']}\n```\n"
+        if rv and rv["approved"] is not True:
+            feedback += f"\n## Reviewer\n{rv['report']}\n"
+            if rv["approved"] is None:
+                feedback += "(The reviewer gave no VERDICT line; address the issues it lists.)\n"
+        if await call(IMPLEMENTER, feedback, resume=resume) is None:
+            break
+
+    # 4. Đã đạt bằng lệnh nhanh -> chạy lệnh đầy đủ một lần ở cuối.
+    if out["status"] == "passed" and quick_verify_cmd and quick_verify_cmd != verify_cmd:
+        final = await run_verify(verify_cmd, cwd, label="verify-final")
+        out["final_verify"] = final
+        if not final["passed"]:
+            out["status"] = "final_verify_failed"
+
+    return await finish()
