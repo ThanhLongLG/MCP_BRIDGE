@@ -33,6 +33,8 @@ Mọi plan và báo cáo được lưu vào `<dự án>/.codex-bridge/` (đã t�
 
 **Model và mức suy luận:** mặc định bridge không truyền gì, Codex dùng cấu hình của nó (model mới nhất, effort thường là `medium`). Muốn khác thì nói với Claude, ví dụ "dùng effort high". Các tool chạy Codex nhận `model` và `reasoning_effort`; `codex_run_team` / `codex_run_parallel` nhận thêm `role_settings` để chọn riêng cho từng vai, ví dụ reviewer `low`, implementer `high`. Ưu tiên: cài riêng của vai > tham số của lần gọi > biến môi trường > mặc định của Codex.
 
+**Gemini làm reviewer (tuỳ chọn):** nếu máy có [Antigravity CLI](https://antigravity.google) (`agy`, đã đăng nhập), `role_settings={"reviewer": {"engine": "agy", "model": "gemini-4-carbon-medium"}}` để Gemini soát code Codex viết (model khác thường bắt được lỗi khác). agy luôn chạy chỉ đọc (`--mode=plan --sandbox`), chỉ dùng được cho vai reviewer, không lấy `model`/`reasoning_effort` chung của Codex; xem tên model bằng `agy models`. agy lỗi hoặc hết hạn mức thì vòng đó tự dùng Codex.
+
 ## Cài đặt
 
 Đã thử trên Windows. Các lệnh dưới đây tự lấy đường dẫn của thư mục đang đứng, nên repo đặt ở đâu cũng được; chỉ cần thay `<thư mục dự án>` bằng thư mục chứa các dự án bạn muốn Codex làm việc (ví dụ `D:\Projects` hoặc `~/projects`).
@@ -92,6 +94,7 @@ Mọi plan và báo cáo được lưu vào `<dự án>/.codex-bridge/` (đã t�
 | `CODEX_TEAM_MAX_SEC` | Ngân sách thời gian cho cả một lần chạy nhóm, mặc định 3600 |
 | `CODEX_MAX_PARALLEL` | Số Codex chạy cùng lúc trong `codex_run_parallel`, mặc định 2 |
 | `CODEX_LOG_KEEP` | Số file log mới nhất giữ nguyên trong `.codex-bridge/`, mặc định 50; cũ hơn được nén vào `archive-YYYYMM.zip` |
+| `AGY_BIN` / `AGY_MODEL` | Đường dẫn lệnh `agy` và model mặc định cho reviewer chạy bằng agy (để trống = mặc định của agy) |
 | `CODEX_LOG_MAX_MB` | Tổng dung lượng tối đa của các file nén log, mặc định 50; vượt thì xoá file nén cũ nhất (luôn giữ file mới nhất) |
 
 ## Cách dùng
@@ -142,6 +145,7 @@ codex_bridge/
   process.py              chạy tiến trình con có stdin + timeout; hết giờ/huỷ thì dừng cả cây tiến trình
   git.py                  git status / diff (chỉ đọc), dấu vân tay thay đổi
   codex.py                gọi `codex exec`, đọc JSONL  ← phần duy nhất phụ thuộc Codex
+  agy.py                  gọi Antigravity CLI (Gemini) chỉ đọc, cho vai reviewer
   roles.py                các vai (implementer, tester, reviewer): lời dặn + sandbox
   verify.py               chạy lệnh kiểm tra bất kỳ, rút gọn output
   team.py                 vòng lặp nhiều vai và các rào chắn
