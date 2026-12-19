@@ -86,7 +86,7 @@ Mọi plan và báo cáo được lưu vào `<dự án>/.codex-bridge/` (đã t�
 | `CODEX_MODEL` | Model mặc định cho Codex. Để trống = model mặc định của Codex (thường là mới nhất) |
 | `CODEX_REASONING_EFFORT` | Mức suy luận mặc định (`low`, `medium`, `high`...). Để trống = theo cấu hình Codex (thường là `medium`) |
 | `CODEX_ALLOWED_ROOTS` | Chỉ cho Codex làm việc trong các thư mục này (cách nhau bằng `;`) — **nên đặt** |
-| `CODEX_TIMEOUT_SEC` | Thời gian tối đa mỗi lần chạy, mặc định 1800 |
+| `CODEX_TIMEOUT_SEC` | Thời gian tối đa mỗi lần chạy, mặc định 1800. Hết giờ hoặc bạn bấm huỷ (Esc) thì Codex bị dừng hẳn, kể cả tiến trình con (`codex.cmd` -> `node`). Phần đã làm vẫn còn; nếu có `session_id` thì `codex_followup` để làm tiếp |
 | `CODEX_VERIFY_TIMEOUT_SEC` | Thời gian tối đa cho một lần chạy lệnh kiểm tra của `codex_run_team`, mặc định 300 |
 | `CODEX_VERIFY_ALLOW` | Chương trình được dùng làm lệnh kiểm tra, cách nhau bằng dấu phẩy. Mặc định: `pytest,python,python3,py,npm,npx,node,pnpm,yarn,ffprobe,make,cargo,go,dotnet,mvn,gradle` |
 | `CODEX_TEAM_MAX_SEC` | Ngân sách thời gian cho cả một lần chạy nhóm, mặc định 3600 |
@@ -139,7 +139,7 @@ server.py                 điểm chạy: tạo server rồi mcp.run() qua stdio
 codex_bridge/
   config.py               biến môi trường (CODEX_*), PLAN_HEADER
   workspace.py            kiểm tra thư mục, ghi/đọc log trong .codex-bridge/
-  process.py              chạy tiến trình con có stdin + timeout
+  process.py              chạy tiến trình con có stdin + timeout; hết giờ/huỷ thì dừng cả cây tiến trình
   git.py                  git status / diff (chỉ đọc), dấu vân tay thay đổi
   codex.py                gọi `codex exec`, đọc JSONL  ← phần duy nhất phụ thuộc Codex
   roles.py                các vai (implementer, tester, reviewer): lời dặn + sandbox

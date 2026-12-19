@@ -117,6 +117,10 @@ async def run_team(
         return res
 
     async def finish() -> dict:
+        # Chỉ giữ output kiểm tra của vòng cuối; các vòng trước còn đường dẫn `log` (đỡ tốn ngữ cảnh).
+        verifies = [r["verify"] for r in out["rounds"] if "verify" in r]
+        for v in verifies[:-1]:
+            v.pop("output_tail", None)
         if git:
             out.update(await git_summary(cwd))
         out["elapsed_sec"] = round(time.monotonic() - t0)

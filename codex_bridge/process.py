@@ -1,9 +1,48 @@
-"""Chạy tiến trình con bất đồng bộ, có stdin và giới hạn thời gian."""
+"""Chạy tiến trình con bất đồng bộ, có stdin và giới hạn thời gian.
+
+Hết giờ hoặc bị huỷ (người dùng bấm Esc trong Claude) thì dừng CẢ CÂY tiến trình: trên Windows
+`codex` là codex.cmd -> node, chỉ kill tiến trình con trực tiếp thì node (Codex) vẫn chạy và sửa file.
+"""
 
 from __future__ import annotations
 
 import asyncio
+import os
+import shutil
+import signal
+import subprocess
 from pathlib import Path
+
+TIMEOUT_CODE = -1
+TIMEOUT_MSG = "Hết thời gian chờ"
+
+
+def timed_out(code: int, err: str) -> bool:
+    """Kết quả của run() có phải do hết giờ không."""
+    return code == TIMEOUT_CODE and TIMEOUT_MSG in err
+
+
+def _group_kwargs() -> dict:
+    """Cho tiến trình con một nhóm riêng để dừng được cả cây mà không đụng tới server."""
+    if os.name == "nt":
+        return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+    return {"start_new_session": True}
+
+
+def _kill_tree(proc: asyncio.subprocess.Process) -> None:
+    """Dừng tiến trình và mọi tiến trình cháu. Đồng bộ để chạy được cả khi task đang bị huỷ."""
+    try:
+        if os.name == "nt":
+            taskkill = shutil.which("taskkill") or "taskkill"
+            subprocess.run([taskkill, "/T", "/F", "/PID", str(proc.pid)], capture_output=True, timeout=15)
+        else:
+            os.killpg(proc.pid, signal.SIGKILL)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    try:
+        proc.kill()
+    except (ProcessLookupError, OSError):
+        pass
 
 
 async def run(cmd: list[str], cwd: Path, stdin_text: str | None = None, timeout: int = 60) -> tuple[int, str, str]:
@@ -13,13 +52,47 @@ async def run(cmd: list[str], cwd: Path, stdin_text: str | None = None, timeout:
         stdin=asyncio.subprocess.PIPE if stdin_text is not None else asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
+        **_group_kwargs(),
     )
+    out_buf, err_buf = bytearray(), bytearray()
+
+    async def pump(stream: asyncio.StreamReader, buf: bytearray) -> None:
+        while chunk := await stream.read(65536):
+            buf.extend(chunk)
+
+    async def feed() -> None:
+        if stdin_text is None or proc.stdin is None:
+            return
+        try:
+            proc.stdin.write(stdin_text.encode("utf-8"))
+            await proc.stdin.drain()
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # tiến trình thoát trước khi đọc hết stdin
+        finally:
+            proc.stdin.close()
+
+    async def main() -> int:
+        await asyncio.gather(feed(), pump(proc.stdout, out_buf), pump(proc.stderr, err_buf))
+        return await proc.wait()
+
+    def text(buf: bytearray) -> str:
+        return buf.decode("utf-8", "replace")
+
+    task = asyncio.ensure_future(main())
     try:
-        out, err = await asyncio.wait_for(
-            proc.communicate(stdin_text.encode("utf-8") if stdin_text is not None else None), timeout
-        )
+        # shield: hết giờ thì vẫn giữ task để đọc nốt phần output còn trong ống sau khi kill.
+        code = await asyncio.wait_for(asyncio.shield(task), timeout)
     except asyncio.TimeoutError:
-        proc.kill()
-        await proc.wait()
-        return -1, "", f"Hết thời gian chờ ({timeout}s), đã dừng tiến trình."
-    return proc.returncode or 0, out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
+        _kill_tree(proc)
+        try:
+            await asyncio.wait_for(task, 5)
+        except BaseException:  # ống vẫn bị giữ mở hoặc lỗi khác: bỏ, trả phần đã đọc được
+            task.cancel()
+        msg = f"{TIMEOUT_MSG} ({timeout}s), đã dừng tiến trình và các tiến trình con."
+        err = text(err_buf)
+        return TIMEOUT_CODE, text(out_buf), f"{err}\n{msg}" if err.strip() else msg
+    except BaseException:  # bị huỷ (CancelledError) hoặc lỗi bất ngờ: không để Codex chạy mồ côi
+        _kill_tree(proc)
+        task.cancel()
+        raise
+    return code or 0, text(out_buf), text(err_buf)
