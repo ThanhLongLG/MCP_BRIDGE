@@ -11,6 +11,7 @@ import re
 import time
 from pathlib import Path
 
+from .agy import agy_args, agy_exec
 from .codex import codex_exec, model_args
 from .config import DEFAULT_TIMEOUT, REPORT_CHARS, TEAM_MAX_CODEX_CALLS, TEAM_MAX_ROUNDS, TEAM_MAX_SEC
 from .git import changed_paths, file_hashes, fingerprint, git_diff, git_summary, is_git_repo
@@ -19,8 +20,10 @@ from .roles import (
     REVIEWER,
     TESTER,
     Role,
+    AGY_ROLES,
     RoleSetting,
     is_test_path,
+    pick_engine,
     pick_settings,
     reviewer_approved,
 )
@@ -40,11 +43,19 @@ def _failure_signature(verify: dict, review: dict | None) -> str:
 
 def check_settings(model: str | None, effort: str | None, role_settings: dict | None) -> None:
     """Báo lỗi sớm nếu mức suy luận không hợp lệ, thay vì giữa vòng lặp."""
-    for name in ("implementer", "tester", "reviewer"):
-        model_args(*pick_settings(name, role_settings, model, effort))
     unknown = set(role_settings or {}) - {"implementer", "tester", "reviewer"}
     if unknown:
         raise ValueError(f"Vai không tồn tại trong role_settings: {sorted(unknown)}")
+    for name in ("implementer", "tester", "reviewer"):
+        settings = pick_settings(name, role_settings, model, effort)
+        if pick_engine(name, role_settings) == "agy":
+            if name not in AGY_ROLES:
+                raise ValueError(f'engine="agy" chỉ dùng được cho vai {sorted(AGY_ROLES)} (agy chạy chỉ đọc), không cho {name}.')
+            agy_args(*settings)
+        # Vẫn kiểm tra cài đặt Codex chung: agy lỗi thì vai đó quay về Codex.
+        model_args(*pick_settings(name, None, model, effort))
+        if pick_engine(name, role_settings) == "codex":
+            model_args(*settings)
 
 
 async def run_team(
@@ -89,21 +100,13 @@ async def run_team(
             return "time_budget_exhausted"
         return None
 
-    async def call(role: Role, prompt: str, resume: str | None = None) -> dict | None:
-        """Gọi Codex cho một vai. Trả None (và đặt status) nếu hết ngân sách hoặc Codex lỗi."""
-        reason = budget_reason()
-        if reason:
-            out["status"] = reason
-            return None
-        m, e = pick_settings(role.name, role_settings, model, reasoning_effort)
-        res = await codex_exec(prompt, cwd, role.sandbox, m, timeout_sec, resume_session=resume, effort=e)
-        out["codex_calls"] += 1
-        log = save_log(cwd, f"{role.name}-report", res["codex_report"])
-        if res.get("session_id"):
-            out["sessions"].setdefault(role.name, res["session_id"])
+    def record(role: Role, res: dict, engine: str) -> None:
+        log = save_log(cwd, f"{role.name}-{engine}-report" if engine != "codex" else f"{role.name}-report",
+                       res["codex_report"])
         out["steps"].append(
             {
                 "role": role.name,
+                **({"engine": engine} if engine != "codex" else {}),
                 "exit_code": res["exit_code"],
                 "report": clip(res["codex_report"], REPORT_CHARS),
                 "report_log": log,
@@ -111,6 +114,28 @@ async def run_team(
                 **({"stderr_tail": res["stderr_tail"]} if res["stderr_tail"] else {}),
             }
         )
+
+    async def call(role: Role, prompt: str, resume: str | None = None) -> dict | None:
+        """Gọi Codex cho một vai. Trả None (và đặt status) nếu hết ngân sách hoặc Codex lỗi."""
+        reason = budget_reason()
+        if reason:
+            out["status"] = reason
+            return None
+        m, e = pick_settings(role.name, role_settings, model, reasoning_effort)
+        if pick_engine(role.name, role_settings) == "agy":
+            res = await agy_exec(prompt, cwd, m, timeout_sec, effort=e)
+            out["agy_calls"] = out.get("agy_calls", 0) + 1
+            record(role, res, "agy")
+            if res["exit_code"] == 0:
+                return res
+            # agy lỗi (chưa cài, hết hạn mức...): vòng này dùng Codex với cài đặt chung.
+            out["steps"][-1]["fallback"] = "agy lỗi, chuyển sang Codex"
+            m, e = pick_settings(role.name, None, model, reasoning_effort)
+        res = await codex_exec(prompt, cwd, role.sandbox, m, timeout_sec, resume_session=resume, effort=e)
+        out["codex_calls"] += 1
+        if res.get("session_id"):
+            out["sessions"].setdefault(role.name, res["session_id"])
+        record(role, res, "codex")
         if res["exit_code"] != 0:
             out["status"] = f"{role.name}_failed"
             return None

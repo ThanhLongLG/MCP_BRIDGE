@@ -15,11 +15,24 @@ from .config import PLAN_HEADER, TEAM_MAX_NEW_TESTS
 RoleName = Literal["implementer", "tester", "reviewer"]
 
 
-class RoleSetting(BaseModel):
-    """Model / mức suy luận riêng cho một vai. Bỏ trống = dùng `model` / `reasoning_effort` chung."""
+Engine = Literal["codex", "agy"]
+AGY_ROLES = {"reviewer"}  # agy chạy chỉ đọc, nên chỉ hợp với vai không sửa file
 
-    model: str | None = Field(None, description="Tên model Codex cho vai này.")
+
+class RoleSetting(BaseModel):
+    """Cài đặt riêng cho một vai. Bỏ trống = dùng `model` / `reasoning_effort` chung (với Codex)."""
+
+    engine: Engine = Field(
+        "codex",
+        description='"agy" = Gemini qua Antigravity CLI, chỉ cho vai reviewer; lỗi thì tự quay về Codex.',
+    )
+    model: str | None = Field(None, description="Tên model cho vai này (model Codex, hoặc model agy nếu engine=agy).")
     reasoning_effort: str | None = Field(None, description="Mức suy luận cho vai này, ví dụ low | medium | high.")
+
+
+def pick_engine(role: str, role_settings: dict | None) -> str:
+    s = (role_settings or {}).get(role)
+    return s.engine if s is not None else "codex"
 
 
 def pick_settings(
@@ -29,6 +42,8 @@ def pick_settings(
     s = (role_settings or {}).get(role)
     if s is None:
         return model, effort
+    if s.engine == "agy":  # model/effort chung là của Codex: agy chỉ dùng cài đặt riêng của vai (hoặc AGY_MODEL)
+        return s.model, s.reasoning_effort
     return s.model or model, s.reasoning_effort or effort
 
 
