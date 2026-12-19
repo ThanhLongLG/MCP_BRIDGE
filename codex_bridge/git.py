@@ -35,7 +35,7 @@ async def _diff_base(cwd: Path) -> list[str]:
 async def git_summary(cwd: Path) -> dict:
     if not await is_git_repo(cwd):
         return {"git": False}
-    _, status, _ = await run(["git", "status", "--porcelain"], cwd)
+    _, status, _ = await run(["git", "-c", "core.quotepath=off", "status", "--porcelain"], cwd)
     _, stat, _ = await run(["git", "diff", *await _diff_base(cwd), "--stat"], cwd)
     lines = status.strip().splitlines()
     changed = [ln for ln in lines if not _is_junk(ln[3:])]

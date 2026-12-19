@@ -117,6 +117,9 @@ def test_fixes_after_feedback_in_same_session(repo, monkeypatch):
     review = out["rounds"][0]["review"]
     assert "report" not in review and review["approved"] is False
     assert out["steps"][review["step"]]["role"] == "reviewer"
+    # Chỉ vòng cuối giữ output kiểm tra; vòng trước chỉ còn đường dẫn log.
+    assert "output_tail" not in out["rounds"][0]["verify"] and out["rounds"][0]["verify"]["log"]
+    assert "output_tail" in out["rounds"][1]["verify"]
 
 
 def test_stops_when_implementer_changes_nothing(repo, monkeypatch):

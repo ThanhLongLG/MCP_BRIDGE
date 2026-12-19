@@ -115,3 +115,11 @@ def test_save_log_never_overwrites_same_second(tmp_path):
     paths = [save_log(tmp_path, "report", f"r{i}") for i in range(3)]  # cùng giây, cùng loại
     assert len(set(paths)) == 3
     assert [Path(p).read_text(encoding="utf-8") for p in paths] == ["r0", "r1", "r2"]
+
+
+def test_git_summary_keeps_vietnamese_file_names(repo):
+    from codex_bridge.git import git_summary
+
+    (repo / "báo_cáo.py").write_text("x = 1\n", encoding="utf-8")
+    out = asyncio.run(git_summary(repo))
+    assert any("báo_cáo.py" in line for line in out["changed_files"])
