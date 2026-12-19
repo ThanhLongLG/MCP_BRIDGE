@@ -12,7 +12,7 @@ import shutil
 from pathlib import Path
 
 from .config import VERIFY_ALLOW, VERIFY_TAIL_LINES, VERIFY_TIMEOUT
-from .process import run
+from .process import run, timed_out
 from .workspace import save_log
 
 
@@ -44,14 +44,14 @@ async def run_verify(cmd: str, cwd: Path, timeout: int = VERIFY_TIMEOUT, label: 
         code, out, err = await run(argv, cwd, timeout=timeout)
     except OSError as e:  # không tìm thấy chương trình, không có quyền chạy, ...
         code, out, err = 127, "", f"Không chạy được lệnh kiểm tra: {e}"
-    timed_out = code == -1 and not out and err.startswith("Hết thời gian")
+    is_timeout = timed_out(code, err)
     full = f"$ {cmd}\n(exit {code})\n\n--- stdout ---\n{out}\n--- stderr ---\n{err}"
     lines = (out + ("\n" + err if err.strip() else "")).strip().splitlines()
     return {
         "cmd": cmd,
         "passed": code == 0,
         "exit_code": code,
-        "timed_out": timed_out,
+        "timed_out": is_timeout,
         "output_tail": "\n".join(lines[-VERIFY_TAIL_LINES:]),
         "log": save_log(cwd, label, full, ext="log"),
     }

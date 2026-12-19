@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .config import CODEX_BIN, DEFAULT_EFFORT, DEFAULT_MODEL
 from .git import is_git_repo
-from .process import run
+from .process import run, timed_out
 
 
 def parse_jsonl(stdout: str) -> tuple[str | None, list[str]]:
@@ -78,6 +78,10 @@ async def codex_exec(
         "errors": errors,
         "stderr_tail": stderr[-2000:] if code != 0 else "",
     }
+    if timed_out(code, stderr):
+        result["timed_out"] = True
+        if result["session_id"]:
+            result["hint"] = "Codex bị dừng vì hết giờ; phần đã làm vẫn còn. Có thể codex_followup để làm tiếp."
     if not result["session_id"]:
         result["warning"] = (
             "Không đọc được session_id từ output của Codex (có thể Codex đã đổi tên sự kiện JSONL), "
