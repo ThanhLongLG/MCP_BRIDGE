@@ -4,6 +4,8 @@
 - `-p=` bật chế độ không giao diện; prompt đi qua stdin dạng stream-json
   `{"event":"user","message":{"content":"..."}}` (tránh giới hạn độ dài dòng lệnh Windows).
 - `--mode=plan --sandbox`: agy không sửa file trong dự án; lệnh cần cấp quyền bị tự từ chối.
+- Chế độ không giao diện không hỏi được quyền: agy định chạy lệnh (thường là chạy test) thì bị chặn
+  và KẾT THÚC lượt mà không trả lời. Luật deny trong --settings không giúp được, nên dặn trước bằng NO_COMMANDS.
 - Output là NDJSON; sự kiện cuối `{"event":"result","result":{status, response, conversation_id, error}}`.
 
 Trả về cùng dạng dict với codex_exec để các tầng trên dùng chung.
@@ -17,6 +19,14 @@ from pathlib import Path
 
 from .config import AGY_BIN, AGY_MODEL
 from .process import run, timed_out
+
+
+# Gắn trước prompt gửi cho agy (tiếng Anh như mọi prompt gửi cho agent).
+NO_COMMANDS = (
+    "IMPORTANT: You cannot run shell commands or tests in this session (they are blocked and would end your turn "
+    "with no answer). The planner already ran the verification shown below. Review only by reading the diff and, "
+    "if needed, the files. Answer directly in the required format.\n\n"
+)
 
 
 def agy_args(model: str | None, effort: str | None) -> list[str]:
@@ -58,7 +68,7 @@ async def agy_exec(prompt: str, cwd: Path, model: str | None, timeout: int, effo
         *agy_args(model, effort),
         "-p=",
     ]
-    stdin = json.dumps({"event": "user", "message": {"content": prompt}}, ensure_ascii=False) + "\n"
+    stdin = json.dumps({"event": "user", "message": {"content": NO_COMMANDS + prompt}}, ensure_ascii=False) + "\n"
     try:
         code, stdout, stderr = await run(cmd, cwd, stdin_text=stdin, timeout=timeout)
     except OSError as e:  # chưa cài agy
@@ -68,6 +78,8 @@ async def agy_exec(prompt: str, cwd: Path, model: str | None, timeout: int, effo
     errors = [res["error"]] if res.get("error") else []
     if not ok and not errors:
         errors = [f"agy không trả lời (exit {code}, status={res.get('status')!r})"]
+        if "auto-denied" in stderr or res.get("denied_actions"):
+            errors.append("agy định chạy lệnh nên bị chặn và dừng lượt (chế độ chỉ đọc).")
     out = {
         "exit_code": 0 if ok else (code or 1),
         "session_id": res.get("conversation_id"),

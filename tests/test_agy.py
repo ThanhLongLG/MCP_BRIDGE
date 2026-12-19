@@ -33,7 +33,8 @@ def test_agy_exec_is_read_only_and_parses_result(tmp_path, monkeypatch):
     assert "--mode=plan" in cmd and "--sandbox" in cmd and cmd[-1] == "-p="
     assert not any("dangerously" in c for c in cmd)
     assert "--model=gemini-x" in cmd and "--effort=low" in cmd
-    assert json.loads(seen["stdin"]) == {"event": "user", "message": {"content": "review this: đ"}}
+    msg = json.loads(seen["stdin"])
+    assert msg["event"] == "user" and msg["message"]["content"] == agy.NO_COMMANDS + "review this: đ"
     assert res["exit_code"] == 0 and res["session_id"] == "conv-1" and res["codex_report"].endswith("APPROVE")
 
 
