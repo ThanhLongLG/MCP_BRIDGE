@@ -211,7 +211,11 @@ Mọi thứ tool trả về đều đi vào ngữ cảnh của Claude, nên brid
 
 ### Xem kế hoạch bằng hình
 
-Mở `docs/plan-view.html` để thấy Claude định sửa gì và đã sửa tới đâu: các bước có màu theo trạng thái, sơ đồ module tô sáng file bị đụng, và mục "Chỗ đã sửa" xếp theo từng bước: mỗi file một dòng (`+thêm −bớt`), bấm vào để mở diff so với HEAD. Dữ liệu lấy từ `.codex-bridge/plan.js` (Claude viết kế hoạch, hook `scripts/plan_touch.py` tự ghi file vừa sửa kèm diff thật từ git, gắn vào bước đang làm). Bật "Tự làm mới" để trang tự cập nhật.
+Mở `docs/plan-view.html` để thấy Claude định sửa gì và đã sửa tới đâu: các bước có màu theo trạng thái, sơ đồ module tô sáng file bị đụng, và mục "Chỗ đã sửa" xếp theo từng bước: mỗi file một dòng (`+thêm −bớt`), bấm vào để mở diff so với HEAD. Dữ liệu lấy từ `.codex-bridge/plan.js` (Claude viết kế hoạch, hook `scripts/plan_touch.py` tự ghi file vừa sửa kèm diff thật từ git, gắn vào bước đang làm).
+
+File **Codex** sửa cũng hiện ở đây, có nhãn `Codex · <vai hoặc việc>` và mục đích lấy từ mục "Files changed" trong báo cáo của Codex. Sau mỗi lần `codex_run_plan`, `codex_followup`, `codex_run_team` (implementer, tester) hay `codex_run_parallel`, server ghi những file đổi trong lần chạy đó vào `<dự án>/.codex-bridge/plan.js` và chép trang vào `<dự án>/.codex-bridge/plan-view.html` (đường dẫn trả về ở `plan_view`), nên dùng được với mọi dự án. Diff chỉ nằm trong file trên máy, không đi vào ngữ cảnh của Claude.
+
+Trang luôn gọn: bước đã xong tự thu lại (chỉ hiện số file và dòng), có nút Mở hết / Đóng hết. Khi kế hoạch không còn bước nào đang làm và đã cũ hơn commit mới nhất, nó được chuyển sang `.codex-bridge/<ngày giờ>-plan.js` (xem lại bằng nút "Mở file khác", nén theo tháng cùng log). `plan.js` quá 1 MB thì diff của lần sửa cũ nhất bị bỏ, chỉ giữ tên file và số dòng. Bật "Tự làm mới" để trang tự cập nhật.
 
 ---
 

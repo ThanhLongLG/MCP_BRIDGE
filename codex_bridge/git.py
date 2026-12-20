@@ -92,6 +92,30 @@ async def changed_paths(cwd: Path) -> list[str]:
     return [p for p in paths if p and not _is_junk(p)]
 
 
+async def head_time(cwd: Path) -> float | None:
+    """Thời điểm (epoch giây) của commit HEAD; None nếu chưa có commit hoặc không phải repo."""
+    code, out, _ = await run(["git", "log", "-1", "--format=%ct"], cwd)
+    return float(out.strip()) if code == 0 and out.strip().isdigit() else None
+
+
+async def path_diff(cwd: Path, path: str) -> tuple[str, bool]:
+    """Diff của một file so với HEAD; file chưa track thì cả nội dung thành dòng `+`.
+
+    Trả (diff, is_new). Không đọc symlink: Codex có thể tạo symlink trỏ tới file bí mật ngoài dự án.
+    """
+    if path.startswith("-"):  # tên file từ git; vẫn chặn để git không hiểu thành cờ
+        return "", False
+    _, diff, _ = await run(["git", "diff", "--no-color", "--no-ext-diff", *await _diff_base(cwd), "--", path], cwd)
+    if diff:
+        return diff, False
+    _, tracked, _ = await run(["git", "ls-files", "--", path], cwd)
+    f = cwd / path
+    if tracked.strip() or f.is_symlink() or not f.is_file():
+        return "", False
+    lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
+    return f"--- /dev/null\n+++ b/{path}\n" + "".join(f"+{ln}\n" for ln in lines), True
+
+
 def file_hashes(cwd: Path, paths: list[str]) -> dict[str, str]:
     """Hash nội dung từng file (file đã bị xoá có hash rỗng) để biết ai sửa file nào."""
     out = {}
