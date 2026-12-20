@@ -17,6 +17,7 @@ import json
 import re
 from pathlib import Path
 
+from .codex import check_model
 from .config import AGY_BIN, AGY_MODEL
 from .process import run, timed_out
 
@@ -34,7 +35,7 @@ def agy_args(model: str | None, effort: str | None) -> list[str]:
     args = []
     model = model or AGY_MODEL
     if model:
-        args.append(f"--model={model}")
+        args.append(f"--model={check_model(model)}")
     if effort:
         if not re.fullmatch(r"[a-z]+", effort):
             raise ValueError(f"reasoning_effort không hợp lệ: {effort!r} (agy nhận low|medium|high|xhigh|max)")
