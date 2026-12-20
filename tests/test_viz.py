@@ -186,6 +186,67 @@ def test_team_records_writer_roles_only(repo, monkeypatch):
     assert (edits["test_a.py"]["label"], edits["test_a.py"]["why"]) == ("tester", "test cho a")
 
 
+def _run0(root: Path) -> dict:
+    return _plan(root)["runs"][0]
+
+
+def test_team_progress_shows_rounds_verify_output_and_verdict(repo, monkeypatch):
+    monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "1")
+    (repo / "check.py").write_text(
+        "import sys\nok = 'x = 3' in open('a.py').read()\nprint('PASS' if ok else 'FAIL: x sai')\nsys.exit(0 if ok else 1)\n"
+    )
+    seen = []
+
+    async def fake(prompt, cwd, sandbox, model, timeout, resume_session=None, effort=None):
+        # Lúc Codex đang chạy, trang phải thấy đúng vai này ở trạng thái "running".
+        seen.append([(e["key"], e["state"]) for e in _run0(repo)["events"] if e["state"] == "running"])
+        if prompt.startswith("You are the REVIEWER"):
+            report = "## Issues\n- tên biến chưa rõ\nVERDICT: APPROVE"
+        else:
+            (Path(cwd) / "a.py").write_text("x = 3\n" if resume_session else "x = 2\n")
+            report = "## Problems / questions for the planner\n- none"
+        return {"exit_code": 0, "session_id": "s", "codex_report": report, "errors": [], "stderr_tail": ""}
+
+    monkeypatch.setattr(team, "codex_exec", fake)
+    out = asyncio.run(team.run_team("đổi x", "p", repo, f"{PY} check.py", write_tests=False))
+    assert out["status"] == "passed"
+
+    run = _run0(repo)
+    assert (run["tool"], run["title"], run["status"]) == ("codex_run_team", "đổi x", "passed")
+    assert run["codex_calls"] == out["codex_calls"] and "elapsed_sec" in run
+    ev = {e["key"]: e for e in run["events"]}
+    assert [e["key"] for e in run["events"]] == ["r0-implementer", "r1-verify", "r1-implementer", "r2-verify", "r2-reviewer"]
+    assert ev["r1-verify"]["state"] == "fail" and "FAIL: x sai" in ev["r1-verify"]["detail"]
+    assert ev["r2-verify"]["state"] == "ok" and ev["r2-verify"]["round"] == 2
+    assert (ev["r2-reviewer"]["state"], ev["r2-reviewer"]["verdict"]) == ("ok", "APPROVE")
+    assert "tên biến chưa rõ" in ev["r2-reviewer"]["detail"]
+    assert seen[0] == [("r0-implementer", "running")] and seen[-1] == [("r2-reviewer", "running")]
+
+
+def test_run_end_clears_running_and_runs_are_capped(repo):
+    for i in range(viz.RUNS_MAX + 2):
+        rid = asyncio.run(viz.run_start(repo, "codex_run_team", f"việc {i}"))
+    asyncio.run(viz.run_event(repo, rid, "r0-implementer", "implementer", "running"))
+    asyncio.run(viz.run_end(repo, rid, "codex_budget_exhausted"))
+    runs = _plan(repo)["runs"]
+    assert len(runs) == viz.RUNS_MAX and runs[0]["title"] == f"việc {viz.RUNS_MAX + 1}"
+    assert runs[0]["events"][0]["state"] == "warn" and runs[0]["status"] == "codex_budget_exhausted"
+
+
+def test_event_survives_plan_rewritten_mid_run(repo):
+    rid = asyncio.run(viz.run_start(repo, "codex_run_team", "t"))
+    (repo / ".codex-bridge" / "plan.js").write_text('window.PLAN = {"title": "mới", "steps": []};', encoding="utf-8")
+    asyncio.run(viz.run_event(repo, rid, "r1-verify", "test", "ok"))
+    plan = _plan(repo)
+    assert plan["title"] == "mới" and plan["runs"][0]["events"][0]["key"] == "r1-verify"
+
+
+def test_progress_noop_without_run_id(repo):
+    asyncio.run(viz.run_event(repo, None, "k", "t", "ok"))
+    asyncio.run(viz.run_end(repo, None, "passed"))
+    assert not (repo / ".codex-bridge" / "plan.js").exists()
+
+
 def test_parallel_records_into_main_repo_before_commit(repo, monkeypatch):
     async def fake(prompt, cwd, sandbox, model, timeout, resume_session=None, effort=None):
         (Path(cwd) / "c.py").write_text("z = 1\n")
@@ -199,5 +260,10 @@ def test_parallel_records_into_main_repo_before_commit(repo, monkeypatch):
         e = _edits(_plan(repo))["c.py"]
         assert (e["label"], e["why"], e["plus"]) == ("việc viec-c", "thêm c", 1)
         assert "+z = 1" in e["diff"]
+        run = _run0(repo)
+        assert (run["tool"], run["status"], run["codex_calls"]) == ("codex_run_parallel", "done", 1)
+        (task,) = run["events"]
+        assert (task["key"], task["state"], task["status"]) == ("task-viec-c", "ok", "done")
+        assert task["branch"] == out["tasks"][0]["branch"]
     finally:
         asyncio.run(tools.codex_worktree_cleanup(str(repo), force=True))

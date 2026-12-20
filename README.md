@@ -15,7 +15,7 @@ Bạn ──► Claude: đọc code, chia việc, viết plan
 
 Claude làm phần cần suy nghĩ (hiểu dự án, chia việc, review), Codex làm phần gõ code. Bạn chỉ cần nói với Claude bằng lời thường; Claude tự gọi các tool.
 
-**Mục lục:** [Cài đặt](#cài-đặt) · [Dùng thử](#dùng-thử) · [Chọn cách giao việc](#chọn-cách-giao-việc) · [Tuỳ chỉnh](#tuỳ-chỉnh-model-mức-suy-luận-gemini) · [Kết quả và log](#kết-quả-và-log) · [Danh sách tool](#danh-sách-tool) · [Biến môi trường](#biến-môi-trường) · [An toàn](#an-toàn) · [Xử lý sự cố](#xử-lý-sự-cố) · [Phát triển](#phát-triển)
+**Mục lục:** [Cài đặt](#cài-đặt) · [Dùng thử](#dùng-thử) · [Chọn cách giao việc](#chọn-cách-giao-việc) · [Tuỳ chỉnh](#tuỳ-chỉnh-model-mức-suy-luận-gemini) · [Kết quả và log](#kết-quả-và-log) · [Plan view](#xem-tiến-độ-bằng-hình-plan-view) · [Danh sách tool](#danh-sách-tool) · [Biến môi trường](#biến-môi-trường) · [An toàn](#an-toàn) · [Xử lý sự cố](#xử-lý-sự-cố) · [Phát triển](#phát-triển)
 
 ---
 
@@ -208,14 +208,73 @@ Mọi thứ tool trả về đều đi vào ngữ cảnh của Claude, nên brid
 - **Diff** quá 12.000 ký tự thì chỉ trả `diff_stat` (file nào đổi bao nhiêu dòng); Claude xem tiếp từng file bằng `paths`.
 - **`codex_run_team`**: chỉ bước cuối và lần review cuối có `report` đầy đủ; các bước khác chỉ có `brief` (mục câu hỏi/lỗi của báo cáo). **`codex_run_parallel`**: mỗi việc trả `brief`.
 - **Bản đầy đủ** luôn nằm trong `<dự án>/.codex-bridge/` (đường dẫn ở `report_log`, `plan_log`, `log`). Xem lại bằng `codex_history`. Log cũ được nén theo tháng vào `archive-YYYYMM.zip`.
+- **Diff và tiến độ chi tiết** không trả về cho Claude mà ghi ra trang [plan view](#xem-tiến-độ-bằng-hình-plan-view); tool chỉ thêm đường dẫn `plan_view`.
 
-### Xem kế hoạch bằng hình
+---
 
-Mở `docs/plan-view.html` để thấy Claude định sửa gì và đã sửa tới đâu: các bước có màu theo trạng thái, sơ đồ module tô sáng file bị đụng, và mục "Chỗ đã sửa" xếp theo từng bước: mỗi file một dòng (`+thêm −bớt`), bấm vào để mở diff so với HEAD. Dữ liệu lấy từ `.codex-bridge/plan.js` (Claude viết kế hoạch, hook `scripts/plan_touch.py` tự ghi file vừa sửa kèm diff thật từ git, gắn vào bước đang làm).
+## Xem tiến độ bằng hình (plan view)
 
-File **Codex** sửa cũng hiện ở đây, có nhãn `Codex · <vai hoặc việc>` và mục đích lấy từ mục "Files changed" trong báo cáo của Codex. Sau mỗi lần `codex_run_plan`, `codex_followup`, `codex_run_team` (implementer, tester) hay `codex_run_parallel`, server ghi những file đổi trong lần chạy đó vào `<dự án>/.codex-bridge/plan.js` và chép trang vào `<dự án>/.codex-bridge/plan-view.html` (đường dẫn trả về ở `plan_view`), nên dùng được với mọi dự án. Diff chỉ nằm trong file trên máy, không đi vào ngữ cảnh của Claude.
+Một trang HTML trên máy cho bạn tự xem Claude định sửa gì, Claude và Codex đã sửa gì, để làm gì, và Codex đang chạy tới đâu, mà không phải hỏi Claude. Không tốn token: dữ liệu ghi ra file, không đi qua ngữ cảnh của Claude.
 
-Trang luôn gọn: bước đã xong tự thu lại (chỉ hiện số file và dòng), có nút Mở hết / Đóng hết. Khi kế hoạch không còn bước nào đang làm và đã cũ hơn commit mới nhất, nó được chuyển sang `.codex-bridge/<ngày giờ>-plan.js` (xem lại bằng nút "Mở file khác", nén theo tháng cùng log). `plan.js` quá 1 MB thì diff của lần sửa cũ nhất bị bỏ, chỉ giữ tên file và số dòng. Bật "Tự làm mới" để trang tự cập nhật.
+### Mở trang
+
+- Dự án bất kỳ, sau lần đầu Codex chạy qua bridge: `<dự án>/.codex-bridge/plan-view.html` (đường dẫn có trong `plan_view` của kết quả tool).
+- Trong repo này: `docs/plan-view.html`.
+
+Bật **Tự làm mới (5s)** để trang cập nhật trong lúc làm. Mở trực tiếp bằng trình duyệt, không cần server.
+
+### Trang có gì
+
+| Mục | Nội dung |
+|---|---|
+| **Các bước** | Kế hoạch Claude viết: mỗi bước một thẻ (chưa làm / đang làm / xong), có thanh tiến độ. Bấm thẻ để nhảy tới chỗ sửa của bước đó |
+| **Tiến độ Codex** | Với `codex_run_team`: mỗi vòng một hàng `implementer → test → reviewer`, chip vàng là đang chạy, xanh đạt, đỏ không đạt; bấm chip xem báo cáo, output test, nhận xét và `VERDICT` của reviewer. Với `codex_run_parallel`: mỗi việc một chip (đang chờ / đang chạy / xong) |
+| **Chỗ đã sửa** | Xếp theo bước, tên bước là mục đích. Mỗi file một dòng `+thêm −bớt`, nhãn `Claude` hoặc `Codex · <vai/việc>` (kèm "Codex ghi: …" lấy từ báo cáo); bấm để mở diff so với HEAD. Bước đã xong tự thu gọn |
+| **Module bị đụng tới** | Sơ đồ các tầng của codex-bridge, tô màu theo trạng thái (dự án khác: file hiện thành một hàng) |
+| **Vừa sửa** | 30 lần sửa gần nhất |
+
+### Ai ghi dữ liệu
+
+Tất cả nằm trong `<dự án>/.codex-bridge/plan.js` (thư mục đã tự gitignore):
+
+- **Kế hoạch**: Claude viết trước mỗi việc nhiều bước, đổi trạng thái bước khi bắt đầu/xong (xem `CLAUDE.md.example` để Claude làm theo).
+- **Chỗ Codex sửa và tiến độ**: server tự ghi. Chỉ tính file đổi trong chính lần chạy đó (so hash trước/sau), nên chỗ Claude sửa trước không bị nhận nhầm.
+- **Chỗ Claude sửa**: hook `scripts/plan_touch.py` (bật ở dưới). Chỉ ghi khi đã có `plan.js`.
+
+### Bật hook cho chỗ Claude sửa (tuỳ chọn)
+
+Thêm vào `.claude/settings.local.json` của dự án (đổi đường dẫn tới repo codex-bridge của bạn), rồi mở `/hooks` hoặc khởi động lại Claude Code:
+
+```json
+{
+  "hooks": {
+    "PostToolUse": [{
+      "matcher": "Edit|Write|MultiEdit|NotebookEdit",
+      "hooks": [{
+        "type": "command",
+        "command": "python \"D:/path/to/codex-bridge/scripts/plan_touch.py\" 2>/dev/null || true",
+        "timeout": 10
+      }]
+    }]
+  }
+}
+```
+
+Hook không bao giờ làm gián đoạn Claude (lỗi bị bỏ qua). File bị gitignore chỉ được ghi tên, không chép nội dung.
+
+### Giữ trang gọn
+
+- Diff mỗi file tối đa 8.000 ký tự; `plan.js` quá 1 MB thì bỏ diff của lần sửa cũ nhất (giữ tên file, số dòng).
+- Kế hoạch không còn bước đang làm và cũ hơn commit mới nhất được chuyển sang `<ngày giờ>-plan.js` (mở lại bằng nút "Mở file khác", nén theo tháng cùng log).
+- Giữ 10 lần chạy Codex gần nhất.
+
+### Giới hạn hiện tại
+
+- Hook chỉ thấy sửa bằng công cụ Edit/Write của Claude, không thấy sửa bằng lệnh shell.
+- File được gắn vào bước đang ở trạng thái "đang làm": kế hoạch không cập nhật thì chỗ sửa mới có thể bị gắn vào bước cũ.
+- Diff tính so với HEAD, nên một file sửa ở hai bước thì bước sau hiện cả thay đổi của bước trước.
+- Nếu tool bị lỗi văng ra giữa chừng, lần chạy đó có thể đứng ở "đang chạy" trên trang.
+- "Codex ghi: …" là lời Codex tự khai; diff mới là bằng chứng.
 
 ---
 
