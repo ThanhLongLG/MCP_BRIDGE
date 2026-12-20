@@ -209,6 +209,10 @@ Mọi thứ tool trả về đều đi vào ngữ cảnh của Claude, nên brid
 - **`codex_run_team`**: chỉ bước cuối và lần review cuối có `report` đầy đủ; các bước khác chỉ có `brief` (mục câu hỏi/lỗi của báo cáo). **`codex_run_parallel`**: mỗi việc trả `brief`.
 - **Bản đầy đủ** luôn nằm trong `<dự án>/.codex-bridge/` (đường dẫn ở `report_log`, `plan_log`, `log`). Xem lại bằng `codex_history`. Log cũ được nén theo tháng vào `archive-YYYYMM.zip`.
 
+### Xem kế hoạch bằng hình
+
+Mở `docs/plan-view.html` để thấy Claude định sửa gì và đã sửa tới đâu: các bước có màu theo trạng thái, sơ đồ module tô sáng file bị đụng, danh sách file vừa sửa. Dữ liệu lấy từ `.codex-bridge/plan.js` (Claude viết kế hoạch, hook `scripts/plan_touch.py` tự ghi file vừa sửa). Bật "Tự làm mới" để trang tự cập nhật.
+
 ---
 
 ## Danh sách tool
