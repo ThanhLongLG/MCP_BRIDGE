@@ -116,8 +116,10 @@ implementer làm theo plan ─► tester viết test ─► server chạy verify
 - **implementer** (`workspace-write`): làm theo plan. **tester** (`workspace-write`): chỉ được viết file test, tối đa 10 test; đụng file nguồn là dừng. **reviewer** (`read-only`): đọc diff, kết thúc bằng `VERDICT: APPROVE` hoặc `VERDICT: CHANGES_REQUESTED`.
 - `verify_cmd` là **một lệnh bất kỳ**, exit code 0 là đạt: `pytest -q`, `npm test`, `python scripts/check_video.py`... Server tự chạy lệnh này (không qua shell, không tốn lượt Codex), chỉ trả 60 dòng cuối; log đầy đủ ở `.codex-bridge/*-verify-*.log`.
 - `quick_verify_cmd` (tuỳ chọn): lệnh nhanh cho mỗi vòng; đạt rồi mới chạy `verify_cmd` đầy đủ một lần.
-- Tự dừng khi: đạt, hết `max_rounds` (3), hết `max_codex_calls` (8), quá giờ, implementer không đổi gì, hoặc lỗi lặp lại y hệt. Lý do nằm ở trường `status`.
-- Mỗi vòng tốn tối đa 2 lượt Codex (reviewer + implementer sửa). Tắt `write_tests` / `review` để tiết kiệm.
+- Reviewer **chỉ chạy khi `verify_cmd` đã đạt**: test còn fail thì implementer sửa theo lỗi test luôn, không tốn lượt review.
+- Tự dừng khi: đạt, hết `max_rounds` (3), hết `max_codex_calls` (8, tính cả lượt agy), quá giờ, implementer không đổi gì, hoặc lỗi lặp lại y hệt. Lý do nằm ở trường `status`.
+- Mỗi vòng tốn tối đa 2 lượt (reviewer + implementer sửa). Tắt `write_tests` / `review` để tiết kiệm.
+- Kết quả trả về gọn: chỉ bước cuối và lần review cuối có báo cáo đầy đủ; các bước khác (và mỗi việc của `codex_run_parallel`) chỉ có `brief` là mục câu hỏi/lỗi, bản đầy đủ ở `report_log`.
 
 ### Chạy song song: `codex_run_parallel`
 
