@@ -162,19 +162,9 @@ async def record(cwd: Path, before: dict[str, str] | None, report: str, label: s
         changed = sorted(p for p in set(before) | set(after) if before.get(p) != after.get(p))
         diffs = {p: await path_diff(cwd, p) for p in changed}
         purposes = files_changed(report or "")
-        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        log_dir = _log_dir(plan_root or cwd)
-        head_ts = await head_time(plan_root or cwd)
-        async with _lock:
-            log_dir.mkdir(exist_ok=True)
-            gitignore = log_dir / ".gitignore"
-            if not gitignore.exists() and not gitignore.is_symlink():
-                gitignore.write_text("*\n", encoding="utf-8")
-            plan_path = log_dir / PLAN_FILE
-            if plan_path.is_symlink():
-                return None
-            _archive_if_stale(log_dir, plan_path, head_ts)
-            plan = _load(plan_path)
+        now = _now()
+
+        def apply(plan: dict) -> None:
             for p in changed:
                 diff, new = diffs[p]
                 body = [ln for ln in diff.splitlines() if not ln.startswith(("+++", "---"))]
@@ -189,8 +179,112 @@ async def record(cwd: Path, before: dict[str, str] | None, report: str, label: s
             plan["activity"] = plan.get("activity", [])[:ACTIVITY_MAX]
             if changed:
                 plan["updated"] = now
-            _save(plan_path, plan)
-            page = _copy_page(log_dir)
-        return str(page) if page else None
+
+        return await _update(plan_root or cwd, apply)
     except Exception:  # noqa: BLE001 - hiển thị không được làm hỏng tool
         return None
+
+
+def _now() -> str:
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+async def _update(root: Path, apply, archive: bool = True) -> str | None:
+    """Đọc plan.js của `root`, sửa bằng `apply(plan)`, ghi lại nguyên tử; trả đường dẫn trang.
+
+    `archive=False` giữa một lần chạy: không chuyển kế hoạch đi khi đang ghi tiến độ dở.
+    """
+    log_dir = _log_dir(root)
+    head_ts = await head_time(root) if archive else None
+    async with _lock:
+        log_dir.mkdir(exist_ok=True)
+        gitignore = log_dir / ".gitignore"
+        if not gitignore.exists() and not gitignore.is_symlink():
+            gitignore.write_text("*\n", encoding="utf-8")
+        plan_path = log_dir / PLAN_FILE
+        if plan_path.is_symlink():
+            return None
+        _archive_if_stale(log_dir, plan_path, head_ts)
+        plan = _load(plan_path)
+        apply(plan)
+        _save(plan_path, plan)
+        page = _copy_page(log_dir)
+    return str(page) if page else None
+
+
+# --- Tiến độ một lần chạy (codex_run_team / codex_run_parallel) -----------------------------
+# plan["runs"]: mới nhất trước. Mỗi run có "events" theo thứ tự; event cập nhật tại chỗ theo "key"
+# (vd. "r2-reviewer" chuyển từ running sang ok), để trang thấy vai nào đang chạy ngay lúc này.
+
+RUNS_MAX = 10
+DETAIL_MAX = 1500  # output test / ý reviewer hiện trên trang
+
+
+def _run(plan: dict, run_id: str) -> dict:
+    runs = plan.setdefault("runs", [])
+    found = next((r for r in runs if isinstance(r, dict) and r.get("id") == run_id), None)
+    if found is None:  # Claude ghi đè plan.js giữa chừng: tạo lại khung để không mất tiến độ
+        found = {"id": run_id, "tool": "", "title": "", "started": _now(), "status": "running", "events": []}
+        runs.insert(0, found)
+    return found
+
+
+def _clip_tail(text: str) -> str:
+    text = (text or "").strip()
+    return text if len(text) <= DETAIL_MAX else "…" + text[-DETAIL_MAX:]
+
+
+async def run_start(root: Path, tool: str, title: str) -> str | None:
+    """Mở một lần chạy; trả id để gửi sự kiện (None = không ghi được, các hàm sau tự bỏ qua)."""
+    run_id = f"{datetime.now():%Y%m%d-%H%M%S-%f}"
+    try:
+        def apply(plan: dict) -> None:
+            runs = [r for r in plan.get("runs", []) if isinstance(r, dict)]
+            runs.insert(0, {"id": run_id, "tool": tool, "title": title[:200], "started": _now(),
+                            "status": "running", "events": []})
+            plan["runs"] = runs[:RUNS_MAX]
+            plan["updated"] = _now()
+
+        await _update(root, apply)
+        return run_id
+    except Exception:  # noqa: BLE001
+        return None
+
+
+async def run_event(root: Path, run_id: str | None, key: str, title: str, state: str,
+                    detail: str = "", **extra) -> None:
+    """Thêm hoặc cập nhật sự kiện `key`. state: running | ok | fail | warn."""
+    if not run_id:
+        return
+    try:
+        def apply(plan: dict) -> None:
+            events = _run(plan, run_id).setdefault("events", [])
+            ev = next((e for e in events if e.get("key") == key), None)
+            if ev is None:
+                ev = {"key": key}
+                events.append(ev)
+            ev.update(title=title, state=state, at=_now(), **extra)
+            if detail:
+                ev["detail"] = _clip_tail(detail)
+            plan["updated"] = _now()
+
+        await _update(root, apply, archive=False)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+async def run_end(root: Path, run_id: str | None, status: str, **extra) -> None:
+    if not run_id:
+        return
+    try:
+        def apply(plan: dict) -> None:
+            run = _run(plan, run_id)
+            run.update(status=status, ended=_now(), **extra)
+            for e in run.get("events", []):  # vai bị dừng giữa chừng không còn "đang chạy"
+                if e.get("state") == "running":
+                    e["state"] = "warn"
+            plan["updated"] = _now()
+
+        await _update(root, apply, archive=False)
+    except Exception:  # noqa: BLE001
+        pass

@@ -76,11 +76,16 @@ async def run_parallel(
 
     sem = asyncio.Semaphore(max(1, max_parallel))
     t0 = time.monotonic()
+    run_id = await viz.run_start(repo, "codex_run_parallel", f"{len(tasks)} việc song song")
+    for t, _, branch in made:  # việc chưa tới lượt (vượt max_parallel) hiện "đang chờ"
+        await viz.run_event(repo, run_id, f"task-{wt.slug(t.name)}", t.name, "wait", branch=branch)
 
     async def one(t: ParallelTask, path: Path, branch: str) -> dict:
         item = {"name": t.name, "branch": branch, "worktree": str(path)}
+        key = f"task-{wt.slug(t.name)}"
         async with sem:
             started = time.monotonic()
+            await viz.run_event(repo, run_id, key, t.name, "running", branch=branch)
             try:
                 if t.verify_cmd:
                     res = await run_team(
@@ -127,9 +132,16 @@ async def run_parallel(
             except Exception as e:  # một việc lỗi không làm hỏng các việc khác
                 item.update(status="error", error=f"{type(e).__name__}: {e}")
             item["elapsed_sec"] = round(time.monotonic() - started)
+            ok = item["status"] in ("done", "passed")
+            await viz.run_event(repo, run_id, key, t.name, "ok" if ok else "fail",
+                                item.get("error") or item.get("brief", ""), branch=branch, status=item["status"])
         return item
 
     results = await asyncio.gather(*(one(*m) for m in made))
+    failed = sum(r["status"] not in ("done", "passed") for r in results)
+    await viz.run_end(repo, run_id, "done" if not failed else f"{failed}/{len(results)} việc chưa đạt",
+                      codex_calls=sum(r.get("codex_calls", 0) for r in results),
+                      elapsed_sec=round(time.monotonic() - t0))
 
     owners: dict[str, list[str]] = {}
     for r in results:

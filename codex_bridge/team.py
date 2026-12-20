@@ -86,6 +86,11 @@ async def run_team(
 
     t0 = time.monotonic()
     task = f"## Goal\n{goal}\n\n## Plan\n{plan}\n"
+    view_root = plan_root or cwd
+    run_id = await viz.run_start(view_root, "codex_run_team", goal)
+
+    async def show(key: str, title: str, state: str, detail: str = "", **extra) -> None:
+        await viz.run_event(view_root, run_id, key, title, state, detail, round=len(out["rounds"]), **extra)
     git = await is_git_repo(cwd)
     out: dict = {
         "status": "running",
@@ -127,10 +132,14 @@ async def run_team(
             out["status"] = reason
             return None
         m, e = pick_settings(role.name, role_settings, model, reasoning_effort)
+        key = f"r{len(out['rounds'])}-{role.name}"
         if pick_engine(role.name, role_settings) == "agy":
+            await show(key, f"{role.name} (agy)", "running")
             res = await agy_exec(prompt, cwd, m, timeout_sec, effort=e)
             out["agy_calls"] = out.get("agy_calls", 0) + 1
             record(role, res, "agy")
+            await show(key, f"{role.name} (agy)", "ok" if res["exit_code"] == 0 else "warn",
+                       clip(res["codex_report"], viz.DETAIL_MAX))
             if res["exit_code"] == 0:
                 return res
             # agy lỗi (chưa cài, hết hạn mức...): vòng này dùng Codex với cài đặt chung.
@@ -138,7 +147,9 @@ async def run_team(
             m, e = pick_settings(role.name, None, model, reasoning_effort)
         writes = role.sandbox == "workspace-write"
         before = await viz.snapshot(cwd) if writes else None
+        await show(key, role.name, "running")
         res = await codex_exec(prompt, cwd, role.sandbox, m, timeout_sec, resume_session=resume, effort=e)
+        await show(key, role.name, "ok" if res["exit_code"] == 0 else "fail", clip(res["codex_report"], viz.DETAIL_MAX))
         if writes:
             label = f"{role.name} · vòng {len(out['rounds'])}" if out["rounds"] else role.name
             if page := await viz.record(cwd, before, res["codex_report"], label, plan_root):
@@ -167,6 +178,8 @@ async def run_team(
         if git:
             out.update(await git_summary(cwd))
         out["elapsed_sec"] = round(time.monotonic() - t0)
+        await viz.run_end(view_root, run_id, out["status"], codex_calls=out["codex_calls"],
+                          elapsed_sec=out["elapsed_sec"])
         return out
 
     # 1. Implementer làm theo plan.
@@ -206,8 +219,11 @@ async def run_team(
                 break
             last_fp = fp
 
+        await show(f"r{r}-verify", "test", "running", cmd=quick_verify_cmd or verify_cmd)
         v = await run_verify(quick_verify_cmd or verify_cmd, cwd, label=f"verify-r{r}")
         rnd["verify"] = v
+        await show(f"r{r}-verify", "test", "warn" if v["timed_out"] else "ok" if v["passed"] else "fail",
+                   v["output_tail"], cmd=v["cmd"])
         if v["timed_out"]:
             out["status"] = "verify_timeout"
             break
@@ -226,6 +242,9 @@ async def run_team(
             if res is None:
                 break
             rv = {"approved": reviewer_approved(res["codex_report"]), "report": res["codex_report"]}
+            verdict = {True: "APPROVE", False: "REQUEST_CHANGES", None: "không có VERDICT"}[rv["approved"]]
+            await show(f"r{r}-reviewer", "reviewer", {True: "ok", False: "fail", None: "warn"}[rv["approved"]],
+                       res["codex_report"], verdict=verdict)
             # Báo cáo reviewer đã có trong `steps`; ở đây chỉ ghi kết luận để khỏi trả về hai lần.
             rnd["review"] = {"approved": rv["approved"], "step": len(out["steps"]) - 1}
 
@@ -258,8 +277,10 @@ async def run_team(
 
     # 4. Đã đạt bằng lệnh nhanh -> chạy lệnh đầy đủ một lần ở cuối.
     if out["status"] == "passed" and quick_verify_cmd and quick_verify_cmd != verify_cmd:
+        await show("final-verify", "test đầy đủ", "running", cmd=verify_cmd)
         final = await run_verify(verify_cmd, cwd, label="verify-final")
         out["final_verify"] = final
+        await show("final-verify", "test đầy đủ", "ok" if final["passed"] else "fail", final["output_tail"], cmd=verify_cmd)
         if not final["passed"]:
             out["status"] = "final_verify_failed"
 

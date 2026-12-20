@@ -76,6 +76,29 @@
   pre.diff .h { color: var(--todo); }
   pre.diff .m { color: var(--muted); }
   .cut { color: var(--muted); font-size: 12px; padding: 6px 12px; border-top: 1px dashed var(--line); }
+  /* Tiến độ một lần chạy: mỗi vòng một hàng chip, bấm chip mở chi tiết (output test, ý reviewer). */
+  details.run { border: 1px solid var(--line); border-radius: 8px; margin-bottom: 8px; padding: 0 12px; }
+  details.run > summary { cursor: pointer; list-style: none; display: flex; flex-wrap: wrap; gap: 10px; align-items: baseline; padding: 9px 0; }
+  details.run > summary::-webkit-details-marker { display: none; }
+  details.run > summary::before { content: "▸"; color: var(--muted); }
+  details.run[open] > summary::before { content: "▾"; }
+  .run .tool { font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: var(--muted); }
+  .run .rt { font-weight: 600; }
+  .badge { font-size: 12px; padding: 1px 8px; border-radius: 10px; font-weight: 600; color: #1f2328; background: var(--c); }
+  .run .meta2 { margin-left: auto; color: var(--muted); font-size: 12px; }
+  .rnd { display: grid; grid-template-columns: 90px 1fr; gap: 8px; padding: 6px 0; border-top: 1px dashed var(--line); }
+  .rnd .rl { color: var(--muted); font-size: 13px; padding-top: 3px; }
+  .chips2 { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .chips2 .to { color: var(--muted); }
+  .ev { --c: var(--idle); font: inherit; font-size: 13px; padding: 3px 10px; border-radius: 14px; cursor: pointer; color: var(--text);
+        border: 2px solid var(--c); background: color-mix(in srgb, var(--c) 18%, var(--card)); }
+  .ev.ok { --c: var(--done); } .ev.fail { --c: #ef4444; } .ev.warn { --c: var(--impact); }
+  .ev.running { --c: var(--doing); animation: pulse 1.6s infinite; } .ev.wait { --c: var(--line); color: var(--muted); }
+  .ev.sel { outline: 2px solid var(--text); outline-offset: 1px; }
+  .evd { grid-column: 2; margin: 4px 0 2px; }
+  .evd .h { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  .evd pre { margin: 0; padding: 8px 12px; max-height: 320px; overflow: auto; white-space: pre-wrap; font: 12px/1.45 ui-monospace, Consolas, monospace;
+             border: 1px solid var(--line); border-radius: 6px; background: color-mix(in srgb, var(--bg) 60%, var(--card)); }
   .log { margin: 0; padding: 0; list-style: none; font-size: 13px; max-height: 260px; overflow: auto; }
   .log li { display: grid; grid-template-columns: 70px 60px 1fr; gap: 8px; padding: 4px 0; border-bottom: 1px dashed var(--line); }
   .log .t { color: var(--muted); font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
@@ -128,6 +151,11 @@
   <section class="card">
     <h2>Các bước</h2>
     <ol class="flow" id="steps"></ol>
+  </section>
+
+  <section class="card" id="runcard">
+    <h2>Tiến độ Codex (nhóm vai / song song)</h2>
+    <div id="runs"></div>
   </section>
 
   <section class="card" id="editcard">
@@ -226,6 +254,42 @@ function editRow(group, e) {
   </details>`;
 }
 
+const EV_ICON = { ok: "✓", fail: "✗", warn: "!", running: "…", wait: "⏳" };
+const RUN_OK = new Set(["passed", "done"]);
+
+function ago(s) {
+  const t = Date.parse(String(s || "").replace(" ", "T"));
+  if (isNaN(t)) return "";
+  const sec = Math.max(0, Math.round((Date.now() - t) / 1000));
+  return sec < 60 ? `${sec}s` : `${Math.floor(sec / 60)} phút ${sec % 60}s`;
+}
+
+function runHtml(run, first) {
+  const st = run.status || "running";
+  const c = st === "running" ? "var(--doing)" : RUN_OK.has(st) ? "var(--done)" : "#ef4444";
+  const label = { running: "đang chạy", passed: "đạt", done: "xong" }[st] || st;
+  const time = st === "running" ? `đã chạy ${ago(run.started)}` : run.elapsed_sec != null ? `${run.elapsed_sec}s` : "";
+  // Nhóm sự kiện theo vòng (nhóm vai) hoặc thành một hàng "Các việc" (song song).
+  const rows = new Map();
+  (run.events || []).forEach(e => {
+    const r = e.key && e.key.startsWith("task-") ? "Các việc"
+      : e.key === "final-verify" ? "Cuối" : e.round ? `Vòng ${e.round}` : "Bắt đầu";
+    if (!rows.has(r)) rows.set(r, []);
+    rows.get(r).push(e);
+  });
+  const body = [...rows].map(([r, evs]) => `<div class="rnd"><div class="rl">${esc(r)}</div><div class="chips2">` +
+    evs.map((e, i) => `${i ? '<span class="to">→</span>' : ""}<button class="ev ${esc(e.state || "")}"
+        data-k="${esc(run.id + ":" + e.key)}">${EV_ICON[e.state] || ""} ${esc(e.title || e.key)}${e.verdict ? " · " + esc(e.verdict) : ""}</button>`).join("") +
+    `</div>${evs.map(e => `<div class="evd" data-for="${esc(run.id + ":" + e.key)}" hidden>
+        <div class="h">${esc(e.title || "")}${e.cmd ? " · " + esc(e.cmd) : ""}${e.branch ? " · nhánh " + esc(e.branch) : ""} · ${esc(String(e.at || "").slice(11))}</div>
+        <pre>${esc(e.detail || "(không có chi tiết)")}</pre></div>`).join("")}</div>`).join("");
+  return `<details class="run" data-k="run:${esc(run.id)}" data-open="${first || st === "running" ? 1 : 0}">
+    <summary><span class="tool">${esc(run.tool || "")}</span><span class="rt">${esc(run.title || "")}</span>
+      <span class="badge" style="--c:${c}">${esc(label)}</span>
+      <span class="meta2">${esc(time)}${run.codex_calls != null ? ` · ${run.codex_calls} lượt Codex` : ""}</span></summary>
+    ${body || '<div class="rnd"><div class="rl"></div><div>Chưa có sự kiện.</div></div>'}</details>`;
+}
+
 function render(plan) {
   const steps = Array.isArray(plan && plan.steps) ? plan.steps : [];
   document.getElementById("title").textContent = (plan && plan.title) || "Chưa có kế hoạch";
@@ -314,6 +378,30 @@ function render(plan) {
     g.open = true;
     g.scrollIntoView({ behavior: "smooth", block: "start" });
     g.classList.remove("flash"); void g.offsetWidth; g.classList.add("flash");
+  });
+
+  // Tiến độ: lần chạy mới nhất (và mọi lần đang chạy) mở sẵn; chi tiết sự kiện mở bằng cách bấm chip.
+  const runs = ((plan && plan.runs) || []).filter(r => r && typeof r === "object");
+  document.getElementById("runcard").style.display = runs.length ? "" : "none";
+  document.getElementById("runs").innerHTML = runs.map((r, i) => runHtml(r, i === 0)).join("");
+  document.querySelectorAll("details.run").forEach(d => {
+    const k = d.dataset.k;
+    d.open = k in groupState ? groupState[k] : d.dataset.open === "1";
+    d.ontoggle = () => { groupState[k] = d.open; localStorage.setItem("planGroups", JSON.stringify(groupState)); };
+  });
+  const showEv = (k, on) => {
+    document.querySelectorAll(`.evd[data-for="${CSS.escape(k)}"]`).forEach(x => { x.hidden = !on; });
+    document.querySelectorAll(`.ev[data-k="${CSS.escape(k)}"]`).forEach(x => x.classList.toggle("sel", on));
+  };
+  document.querySelectorAll(".ev").forEach(b => {
+    const k = b.dataset.k;
+    if (openSet.has(k)) showEv(k, true);
+    b.onclick = () => {
+      const on = !openSet.has(k);
+      on ? openSet.add(k) : openSet.delete(k);
+      localStorage.setItem("planOpen", JSON.stringify([...openSet]));
+      showEv(k, on);
+    };
   });
 
   const activity = (plan && plan.activity) || [];
