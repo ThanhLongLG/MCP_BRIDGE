@@ -1,181 +1,325 @@
-# codex-bridge — Claude lập kế hoạch, Codex thực hiện
+# codex-bridge: Claude lập kế hoạch, Codex thực hiện
 
-MCP server nhỏ (Python) để **Claude** (Claude Code hoặc Claude Desktop) giao việc cho **Codex CLI**:
+MCP server nhỏ viết bằng Python, giúp **Claude** (Claude Code hoặc Claude Desktop) giao việc viết code cho **Codex CLI**:
 
 ```
 Bạn ──► Claude: đọc code, chia việc, viết plan
             │  codex_run_plan(plan)
             ▼
-         Codex: sửa code, chạy test, viết báo cáo  ──► .codex-bridge/*.md
-            │  báo cáo + session_id + file thay đổi
+         Codex: sửa code, chạy test, viết báo cáo ──► .codex-bridge/*.md
+            │  báo cáo + session_id + danh sách file đã đổi
             ▼
-        Claude: codex_review_changes → OK? → báo bạn
-                                  └─ sai → codex_followup(session_id, "sửa chỗ X…")
+        Claude: codex_review_changes → đúng? → báo bạn
+                                    └─ sai → codex_followup(session_id, "sửa chỗ X…")
 ```
 
-## Tools
+Claude làm phần cần suy nghĩ (hiểu dự án, chia việc, review), Codex làm phần gõ code. Bạn chỉ cần nói với Claude bằng lời thường; Claude tự gọi các tool.
 
-| Tool | Việc làm |
-|---|---|
-| `codex_run_plan(plan, working_dir, sandbox, model)` | Gửi plan cho Codex (`codex exec`), chờ xong, trả về báo cáo + `session_id` + file đã đổi |
-| `codex_followup(session_id, message, working_dir, model)` | Nhắn tiếp trong cùng phiên Codex (`codex exec resume`); truyền lại `model` nếu lần đầu có chọn |
-| `codex_review_changes(working_dir, paths)` | Lấy `git diff HEAD` (kể cả thay đổi đã stage) + file mới để Claude review, bỏ qua file rác như `__pycache__/`. Diff dài quá thì chỉ trả thống kê; xem tiếp từng file bằng `paths` |
-| `codex_history(working_dir)` | Xem lại các plan/báo cáo đã lưu |
-| `codex_run_team(goal, plan, working_dir, verify_cmd, ...)` | Giao cho **nhóm Codex chia vai** và tự lặp tới khi đạt (xem bên dưới) |
-| `codex_run_parallel(tasks, working_dir, max_parallel)` | Chạy **nhiều việc độc lập cùng lúc**, mỗi việc một git worktree + nhánh `codex/<tên>` |
-| `codex_review_branch(working_dir, branch, paths)` | Diff của một nhánh `codex/*` so với HEAD, như xem một PR (dài quá thì giống trên) |
-| `codex_worktree_cleanup(working_dir, names, force)` | Gỡ các worktree `codex/*` (giữ nhánh) |
-| Prompt `plan_for_codex` | Quy trình mẫu: lập plan → giao → review → sửa |
+**Mục lục:** [Cài đặt](#cài-đặt) · [Dùng thử](#dùng-thử) · [Chọn cách giao việc](#chọn-cách-giao-việc) · [Tuỳ chỉnh](#tuỳ-chỉnh-model-mức-suy-luận-gemini) · [Kết quả và log](#kết-quả-và-log) · [Danh sách tool](#danh-sách-tool) · [Biến môi trường](#biến-môi-trường) · [An toàn](#an-toàn) · [Xử lý sự cố](#xử-lý-sự-cố) · [Phát triển](#phát-triển)
 
-Mọi plan và báo cáo được lưu vào `<dự án>/.codex-bridge/` (đã tự gitignore).
-
-**Tiết kiệm ngữ cảnh của Claude:** Codex được dặn báo cáo ngắn (mỗi mục tối đa 5 dòng, không dán code). Báo cáo trả về cho Claude tối đa 2.000 ký tự: dài hơn thì bỏ khúc giữa, giữ phần đầu và phần cuối (nơi có câu hỏi cho người lập plan và dòng `VERDICT`); bản đầy đủ ở `report_log`. Diff quá 12.000 ký tự thì chỉ trả `diff_stat`.
-
-**Model và mức suy luận:** mặc định bridge không truyền gì, Codex dùng cấu hình của nó (model mới nhất, effort thường là `medium`). Muốn khác thì nói với Claude, ví dụ "dùng effort high". Các tool chạy Codex nhận `model` và `reasoning_effort`; `codex_run_team` / `codex_run_parallel` nhận thêm `role_settings` để chọn riêng cho từng vai, ví dụ reviewer `low`, implementer `high`. Ưu tiên: cài riêng của vai > tham số của lần gọi > biến môi trường > mặc định của Codex.
-
-**Gemini làm reviewer (tuỳ chọn):** nếu máy có [Antigravity CLI](https://antigravity.google) (`agy`, đã đăng nhập), `role_settings={"reviewer": {"engine": "agy", "model": "gemini-4-carbon-medium"}}` để Gemini soát code Codex viết (model khác thường bắt được lỗi khác). agy luôn chạy chỉ đọc (`--mode=plan --sandbox`), chỉ dùng được cho vai reviewer, không lấy `model`/`reasoning_effort` chung của Codex; xem tên model bằng `agy models`. agy lỗi hoặc hết hạn mức thì vòng đó tự dùng Codex.
+---
 
 ## Cài đặt
 
-Đã thử trên Windows. Các lệnh dưới đây tự lấy đường dẫn của thư mục đang đứng, nên repo đặt ở đâu cũng được; chỉ cần thay `<thư mục dự án>` bằng thư mục chứa các dự án bạn muốn Codex làm việc (ví dụ `D:\Projects` hoặc `~/projects`).
+Cần có: **Python 3.10+**, **Node.js** (để cài Codex CLI), **git**, và Claude Code hoặc Claude Desktop. Đã dùng thật trên Windows; macOS/Linux chạy được theo lệnh tương ứng nhưng chưa thử kỹ.
 
-1. **Cài Codex CLI và đăng nhập**
-   ```powershell
-   npm install -g @openai/codex
-   codex login
-   codex exec "say hi"      # thử xem chạy được không
-   ```
-2. **Tải repo và cài thư viện Python** (Python 3.10+)
-   ```powershell
-   git clone https://github.com/ThanhLongLG/MCP_BRIDGE.git codex-bridge
-   cd codex-bridge
-   python -m venv .venv
-   .venv\Scripts\pip install -r requirements.txt
-   ```
-   macOS/Linux: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`
-3. **Đăng ký với Claude Code** (chạy ngay trong thư mục `codex-bridge`)
+### 1. Cài Codex CLI và đăng nhập
 
-   Windows (PowerShell):
-   ```powershell
-   claude mcp add codex-bridge --scope user -e CODEX_ALLOWED_ROOTS="<thư mục dự án>" -- "$PWD\.venv\Scripts\python.exe" "$PWD\server.py"
-   claude mcp list
-   ```
-   macOS/Linux (chưa thử):
-   ```bash
-   claude mcp add codex-bridge --scope user -e CODEX_ALLOWED_ROOTS="<thư mục dự án>" -- "$PWD/.venv/bin/python" "$PWD/server.py"
-   ```
-   `claude mcp list` phải thấy `codex-bridge` ở trạng thái connected. Nếu dời thư mục repo đi chỗ khác thì phải đăng ký lại.
+```powershell
+npm install -g @openai/codex
+codex login
+codex exec "say hi"      # thấy Codex trả lời là được
+```
 
-   **Hoặc với Claude Desktop**: mở `%APPDATA%\Claude\claude_desktop_config.json` (macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`), thay `<repo>` bằng đường dẫn đầy đủ tới thư mục `codex-bridge` trên máy bạn. Trong JSON, dấu `\` của Windows phải viết thành `\\`.
-   ```json
-   {
-     "mcpServers": {
-       "codex-bridge": {
-         "command": "<repo>\\.venv\\Scripts\\python.exe",
-         "args": ["<repo>\\server.py"],
-         "env": { "CODEX_ALLOWED_ROOTS": "<thư mục dự án>" }
-       }
-     }
-   }
-   ```
-   rồi khởi động lại Claude Desktop.
+### 2. Tải repo và cài thư viện
 
-## Biến môi trường (tuỳ chọn)
+```powershell
+git clone https://github.com/ThanhLongLG/MCP_BRIDGE.git codex-bridge
+cd codex-bridge
+python -m venv .venv
+.venv\Scripts\pip install -r requirements.txt
+```
 
-| Biến | Ý nghĩa |
-|---|---|
-| `CODEX_BIN` | Đường dẫn tới codex nếu không có trong PATH, ví dụ `C:\Users\<tên>\AppData\Roaming\npm\codex.cmd` |
-| `CODEX_MODEL` | Model mặc định cho Codex. Để trống = model mặc định của Codex (thường là mới nhất) |
-| `CODEX_REASONING_EFFORT` | Mức suy luận mặc định (`low`, `medium`, `high`...). Để trống = theo cấu hình Codex (thường là `medium`) |
-| `CODEX_ALLOWED_ROOTS` | Chỉ cho Codex làm việc trong các thư mục này (cách nhau bằng `;`) — **nên đặt** |
-| `CODEX_TIMEOUT_SEC` | Thời gian tối đa mỗi lần chạy, mặc định 1800. Hết giờ hoặc bạn bấm huỷ (Esc) thì Codex bị dừng hẳn, kể cả tiến trình con (`codex.cmd` -> `node`). Phần đã làm vẫn còn; nếu có `session_id` thì `codex_followup` để làm tiếp |
-| `CODEX_VERIFY_TIMEOUT_SEC` | Thời gian tối đa cho một lần chạy lệnh kiểm tra của `codex_run_team`, mặc định 300 |
-| `CODEX_VERIFY_ALLOW` | Chương trình được dùng làm lệnh kiểm tra, cách nhau bằng dấu phẩy. Mặc định: `pytest,python,python3,py,npm,npx,node,pnpm,yarn,ffprobe,make,cargo,go,dotnet,mvn,gradle` |
-| `CODEX_TEAM_MAX_SEC` | Ngân sách thời gian cho cả một lần chạy nhóm, mặc định 3600 |
-| `CODEX_MAX_PARALLEL` | Số Codex chạy cùng lúc trong `codex_run_parallel`, mặc định 2 |
-| `CODEX_LOG_KEEP` | Số file log mới nhất giữ nguyên trong `.codex-bridge/`, mặc định 50; cũ hơn được nén vào `archive-YYYYMM.zip` |
-| `AGY_BIN` / `AGY_MODEL` | Đường dẫn lệnh `agy` và model mặc định cho reviewer chạy bằng agy (để trống = mặc định của agy) |
-| `CODEX_LOG_MAX_MB` | Tổng dung lượng tối đa của các file nén log, mặc định 50; vượt thì xoá file nén cũ nhất (luôn giữ file mới nhất) |
+macOS/Linux: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`
 
-## Cách dùng
+### 3. Đăng ký với Claude
 
-Trong Claude Code, tại thư mục dự án:
+Thay `<thư mục dự án>` bằng thư mục chứa các dự án bạn muốn Codex làm việc, ví dụ `D:\Projects` (nhiều thư mục thì cách nhau bằng `;` trên Windows, `:` trên macOS/Linux).
+
+**Claude Code**: chạy ngay trong thư mục `codex-bridge`:
+
+```powershell
+# Windows (PowerShell)
+claude mcp add codex-bridge --scope user -e CODEX_ALLOWED_ROOTS="<thư mục dự án>" -- "$PWD\.venv\Scripts\python.exe" "$PWD\server.py"
+```
+```bash
+# macOS/Linux
+claude mcp add codex-bridge --scope user -e CODEX_ALLOWED_ROOTS="<thư mục dự án>" -- "$PWD/.venv/bin/python" "$PWD/server.py"
+```
+
+Kiểm tra bằng `claude mcp list`: phải thấy `codex-bridge` ở trạng thái connected. Dời thư mục repo đi chỗ khác thì phải đăng ký lại.
+
+**Claude Desktop**: mở `%APPDATA%\Claude\claude_desktop_config.json` (macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`), thêm đoạn dưới (thay `<repo>` bằng đường dẫn đầy đủ tới `codex-bridge`; trong JSON, dấu `\` viết thành `\\`), rồi khởi động lại Claude Desktop:
+
+```json
+{
+  "mcpServers": {
+    "codex-bridge": {
+      "command": "<repo>\\.venv\\Scripts\\python.exe",
+      "args": ["<repo>\\server.py"],
+      "env": { "CODEX_ALLOWED_ROOTS": "<thư mục dự án>" }
+    }
+  }
+}
+```
+
+### 4. (Tuỳ chọn) Để Claude luôn làm theo quy trình
+
+Chép nội dung [`CLAUDE.md.example`](CLAUDE.md.example) vào `CLAUDE.md` của **dự án bạn đang làm** (không phải repo này). Khi đó Claude tự lập plan và giao cho Codex mà bạn không cần nhắc.
+
+### Cập nhật phiên bản mới
+
+```powershell
+cd codex-bridge
+git pull
+.venv\Scripts\pip install -r requirements.txt
+```
+
+Sau đó **khởi động lại Claude Code / Claude Desktop**: server đang chạy vẫn dùng code cũ cho tới khi được mở lại.
+
+---
+
+## Dùng thử
+
+Mở Claude Code trong thư mục dự án và nói, ví dụ:
 
 > Thêm chức năng xuất báo cáo tồn kho ra CSV. Bạn lập kế hoạch rồi giao cho Codex làm qua codex-bridge, review xong thì báo mình.
 
-Hoặc dùng prompt có sẵn: gõ `/` rồi chọn `plan_for_codex`.
+Hoặc gõ `/` rồi chọn prompt có sẵn **`plan_for_codex`**.
 
-### Nhóm Codex chia vai: `codex_run_team`
+Claude sẽ đọc code, viết plan, gọi Codex, xem diff, nhờ Codex sửa nếu cần, rồi tóm tắt cho bạn. Mọi plan và báo cáo được lưu trong `<dự án>/.codex-bridge/` (thư mục này tự gitignore).
+
+> **Nên dùng git** trong dự án: diff là cách Claude kiểm tra việc Codex làm, và bạn hoàn tác dễ dàng bằng `git checkout .` nếu không ưng.
+
+---
+
+## Chọn cách giao việc
+
+| Tình huống | Cách | Nói với Claude, ví dụ |
+|---|---|---|
+| Việc nhỏ/vừa, muốn Claude kiểm soát từng bước | **Một Codex**: `codex_run_plan` | "giao cho Codex làm" |
+| Có lệnh kiểm tra rõ ràng (test, build), muốn tự lặp tới khi đạt | **Nhóm chia vai**: `codex_run_team` | "dùng team Codex, kiểm tra bằng `pytest -q`" |
+| Nhiều việc độc lập, không sửa chung file | **Song song**: `codex_run_parallel` | "chạy song song 3 việc này" |
+
+### 1. Một Codex: `codex_run_plan`
+
+1. Claude viết plan (mục tiêu, bối cảnh, các bước, tiêu chí xong, lệnh kiểm tra) và gọi `codex_run_plan`.
+2. Codex làm xong, trả về báo cáo ngắn, `session_id` và danh sách file đã đổi.
+3. Claude xem diff bằng `codex_review_changes`.
+4. Có chỗ sai hoặc Codex hỏi lại → Claude gọi `codex_followup` với `session_id`: Codex sửa tiếp **trong cùng phiên**, nhớ những gì đã làm.
+
+Muốn Codex chỉ phân tích, không sửa file: `sandbox="read-only"` (nói "chỉ cho Codex đọc, đừng sửa").
+
+### 2. Nhóm chia vai: `codex_run_team`
 
 ```
-implementer làm theo plan ─► tester viết test ─► server chạy verify_cmd ─► reviewer đọc diff
-        ▲                                                                       │
-        └──────── chưa đạt: sửa trong cùng phiên (tối đa max_rounds vòng) ◄─────┘
+implementer làm theo plan ─► tester viết test ─► server chạy verify_cmd
+        ▲                                               │
+        │                          fail ◄───────────────┤ pass
+        │                            │                  ▼
+        │                            │        reviewer đọc diff (chỉ đọc)
+        │                            │                  │ CHANGES_REQUESTED
+        └── implementer sửa trong cùng phiên ◄──────────┘          APPROVE ─► xong
 ```
 
-- **implementer** (`workspace-write`): làm theo plan. **tester** (`workspace-write`): chỉ được viết file test, tối đa 10 test; đụng file nguồn là dừng. **reviewer** (`read-only`): đọc diff, kết thúc bằng `VERDICT: APPROVE` hoặc `VERDICT: CHANGES_REQUESTED`.
-- `verify_cmd` là **một lệnh bất kỳ**, exit code 0 là đạt: `pytest -q`, `npm test`, `python scripts/check_video.py`... Server tự chạy lệnh này (không qua shell, không tốn lượt Codex), chỉ trả 60 dòng cuối; log đầy đủ ở `.codex-bridge/*-verify-*.log`.
-- `quick_verify_cmd` (tuỳ chọn): lệnh nhanh cho mỗi vòng; đạt rồi mới chạy `verify_cmd` đầy đủ một lần.
-- Reviewer **chỉ chạy khi `verify_cmd` đã đạt**: test còn fail thì implementer sửa theo lỗi test luôn, không tốn lượt review.
-- Tự dừng khi: đạt, hết `max_rounds` (3), hết `max_codex_calls` (8, tính cả lượt agy), quá giờ, implementer không đổi gì, hoặc lỗi lặp lại y hệt. Lý do nằm ở trường `status`.
-- Mỗi vòng tốn tối đa 2 lượt (reviewer + implementer sửa). Tắt `write_tests` / `review` để tiết kiệm.
-- Kết quả trả về gọn: chỉ bước cuối và lần review cuối có báo cáo đầy đủ; các bước khác (và mỗi việc của `codex_run_parallel`) chỉ có `brief` là mục câu hỏi/lỗi, bản đầy đủ ở `report_log`.
+- **implementer** (được sửa file): làm theo plan.
+- **tester** (được sửa file): chỉ được viết file test (`test_*`, `*.test.*`, thư mục `tests/`...), tối đa 10 test. Đụng vào file nguồn là dừng với `tester_touched_source`.
+- **reviewer** (chỉ đọc): đọc diff, kết thúc bằng `VERDICT: APPROVE` hoặc `VERDICT: CHANGES_REQUESTED`. **Chỉ chạy khi kiểm tra đã đạt**: test còn fail thì implementer sửa theo lỗi test luôn, không tốn lượt review.
+- **`verify_cmd`** là một lệnh bất kỳ, exit code 0 là đạt: `pytest -q`, `npm test`, `python scripts/check.py`... Server tự chạy (không qua shell, không tốn lượt Codex) và trả 60 dòng cuối; log đầy đủ ở `.codex-bridge/*-verify-*.log`. Không dùng được `&&`, `|`: cần nhiều bước thì viết một script.
+- **`quick_verify_cmd`** (tuỳ chọn): lệnh nhanh dùng mỗi vòng (ví dụ chỉ test liên quan); đạt rồi mới chạy `verify_cmd` đầy đủ một lần ở cuối.
 
-### Chạy song song: `codex_run_parallel`
+**Giới hạn để không chạy mãi:** tối đa `max_rounds` = 3 vòng, `max_codex_calls` = 8 lượt (tính cả lượt Gemini), 1 giờ cho cả lần chạy. Tự dừng sớm nếu implementer không thay đổi gì hoặc lỗi lặp lại y hệt. Lý do dừng nằm ở `status`:
+
+| `status` | Nghĩa |
+|---|---|
+| `passed` | Kiểm tra đạt và reviewer đồng ý |
+| `max_rounds_reached` | Hết số vòng mà chưa đạt |
+| `stuck_no_changes` / `stuck_same_failure` | Implementer không đổi gì / lỗi y hệt vòng trước |
+| `tester_touched_source` | Tester sửa file nguồn (không tự hoàn tác; xem `tester_source_files`) |
+| `verify_timeout` / `final_verify_failed` | Lệnh kiểm tra quá giờ / lệnh đầy đủ ở cuối không đạt |
+| `codex_budget_exhausted` / `time_budget_exhausted` | Hết lượt / hết giờ |
+| `implementer_failed`, `tester_failed`, `reviewer_failed`, `no_session_id` | Codex lỗi hoặc không lấy được phiên |
+
+Tiết kiệm lượt: tắt `write_tests` (không viết test) hoặc `review` (không review). Dù `status` là `passed`, Claude vẫn nên tự xem diff trước khi báo bạn.
+
+### 3. Song song: `codex_run_parallel`
 
 ```
 ban-hang/                       main (không bị đụng vào)
 ban-hang.codex-wt/dang-nhap/   nhánh codex/dang-nhap  ◄── Codex 1 ┐ cùng lúc
-ban-hang.codex-wt/xuat-csv/    nhánh codex/xuat-csv   ◄── Codex 2 ┘ (tối đa CODEX_MAX_PARALLEL)
+ban-hang.codex-wt/xuat-csv/    nhánh codex/xuat-csv   ◄── Codex 2 ┘ (mặc định 2)
 ```
 
-- Chỉ dùng cho các việc **độc lập** (không sửa chung file). Worktree tạo từ commit cuối (HEAD), nên thay đổi chưa commit ở thư mục chính không có trong đó.
-- Việc nào có `verify_cmd` thì chạy bằng nhóm vai như `codex_run_team`; không có thì một Codex.
-- Kết quả mỗi việc được commit lên nhánh riêng (`chore(codex): <tên>`). `overlapping_files` báo file bị nhiều việc cùng sửa (nguy cơ xung đột khi merge).
-- **Server không merge.** Review bằng `codex_review_branch`, tự merge nhánh đạt, rồi `codex_worktree_cleanup`.
-- Chạy song song **nhanh hơn nhưng không rẻ hơn**: các Codex dùng chung hạn mức của tài khoản đang đăng nhập.
+- Mỗi việc chạy trong một **git worktree** riêng, đặt cạnh repo, trên nhánh `codex/<tên>`. Tối đa 6 việc mỗi lần gọi.
+- Worktree tạo từ commit cuối (HEAD): thay đổi chưa commit ở thư mục chính **không** có trong đó (server sẽ cảnh báo). Repo phải có ít nhất một commit.
+- Việc có `verify_cmd` thì chạy bằng nhóm vai như trên; không có thì một Codex.
+- Kết quả mỗi việc được commit lên nhánh riêng (`chore(codex): <tên>`). `overlapping_files` báo file bị nhiều việc cùng sửa (dễ xung đột khi merge).
+- **Server không bao giờ merge.** Quy trình sau đó: Claude review từng nhánh bằng `codex_review_branch` → hỏi bạn → bạn (hoặc Claude, khi được phép) merge → `codex_worktree_cleanup` gỡ worktree (nhánh vẫn giữ; xoá bằng `git branch -d codex/<tên>` khi không cần).
+- Song song **nhanh hơn nhưng không rẻ hơn**: các Codex dùng chung hạn mức tài khoản.
 
-Để Claude luôn làm theo quy trình này, chép đoạn trong `CLAUDE.md.example` vào `CLAUDE.md` của dự án.
+---
 
-## Cấu trúc mã nguồn
+## Tuỳ chỉnh: model, mức suy luận, Gemini
+
+**Mặc định không cần chỉnh gì**: bridge không truyền model hay mức suy luận, Codex dùng cấu hình của nó (thường là model mới nhất, effort `medium`).
+
+Muốn khác thì nói với Claude, ví dụ "dùng effort high" hoặc "dùng model gpt-…". Thứ tự ưu tiên:
+
+> cài riêng của vai (`role_settings`) > tham số của lần gọi > biến môi trường (`CODEX_MODEL`, `CODEX_REASONING_EFFORT`) > mặc định của Codex
+
+**Riêng từng vai** (`codex_run_team`, `codex_run_parallel`): ví dụ reviewer nhẹ, implementer mạnh:
+
+```json
+"role_settings": {"reviewer": {"reasoning_effort": "low"}, "implementer": {"reasoning_effort": "high"}}
+```
+
+Khi Codex làm sai nhiều lần, tăng effort trong `codex_followup` thường giúp được.
+
+### Gemini làm reviewer (tuỳ chọn)
+
+Một model khác thường bắt được lỗi khác. Nếu máy có [Antigravity CLI](https://antigravity.google) (`agy`, đã đăng nhập), nói với Claude "cho Gemini review", tương đương:
+
+```json
+"role_settings": {"reviewer": {"engine": "agy", "model": "gemini-4-carbon-medium"}}
+```
+
+- Bridge **không bao giờ tự chọn** Gemini: chỉ khi bạn yêu cầu (hoặc `CLAUDE.md` của dự án dặn).
+- Chỉ dùng được cho **vai reviewer**, luôn chạy chỉ đọc (`--mode=plan --sandbox`).
+- Không lấy `model`/`reasoning_effort` chung của Codex; xem tên model bằng `agy models`, hoặc đặt mặc định qua `AGY_MODEL`.
+- agy lỗi hoặc hết hạn mức thì lượt đó tự chuyển sang Codex (bước đó có ghi `fallback`).
+
+---
+
+## Kết quả và log
+
+Mọi thứ tool trả về đều đi vào ngữ cảnh của Claude, nên bridge giữ output gọn:
+
+- **Báo cáo của Codex** ngắn theo mẫu (Done / Files changed / Verification / Problems), tối đa 2.000 ký tự: dài hơn thì bỏ khúc giữa, giữ phần đầu và phần cuối (nơi có câu hỏi và dòng `VERDICT`).
+- **Diff** quá 12.000 ký tự thì chỉ trả `diff_stat` (file nào đổi bao nhiêu dòng); Claude xem tiếp từng file bằng `paths`.
+- **`codex_run_team`**: chỉ bước cuối và lần review cuối có `report` đầy đủ; các bước khác chỉ có `brief` (mục câu hỏi/lỗi của báo cáo). **`codex_run_parallel`**: mỗi việc trả `brief`.
+- **Bản đầy đủ** luôn nằm trong `<dự án>/.codex-bridge/` (đường dẫn ở `report_log`, `plan_log`, `log`). Xem lại bằng `codex_history`. Log cũ được nén theo tháng vào `archive-YYYYMM.zip`.
+
+---
+
+## Danh sách tool
+
+| Tool | Việc làm |
+|---|---|
+| `codex_run_plan(plan, working_dir, sandbox, model, reasoning_effort, timeout_sec)` | Giao một plan cho Codex, chờ xong, trả báo cáo + `session_id` + file đã đổi |
+| `codex_followup(session_id, message, working_dir, ...)` | Nhắn tiếp trong cùng phiên Codex (sửa lỗi, trả lời câu hỏi) |
+| `codex_review_changes(working_dir, paths, max_chars)` | `git diff` so với HEAD (cả thay đổi đã stage) + file mới chưa track |
+| `codex_history(working_dir, limit)` | Liệt kê plan/báo cáo gần đây trong `.codex-bridge/` |
+| `codex_run_team(goal, plan, working_dir, verify_cmd, ...)` | Nhóm implementer / tester / reviewer tự lặp tới khi đạt |
+| `codex_run_parallel(tasks, working_dir, max_parallel, commit, ...)` | Nhiều việc độc lập cùng lúc, mỗi việc một worktree + nhánh `codex/<tên>` |
+| `codex_review_branch(working_dir, branch, paths, max_chars)` | Diff của một nhánh so với điểm tách khỏi HEAD, như xem một PR |
+| `codex_worktree_cleanup(working_dir, names, force)` | Gỡ worktree `codex/*` (giữ nhánh; worktree còn thay đổi chưa commit thì bỏ qua trừ khi `force`) |
+| Prompt `plan_for_codex(task, working_dir)` | Quy trình mẫu: đọc code → plan → giao → review → sửa → tóm tắt |
+
+---
+
+## Biến môi trường
+
+Tất cả đều tuỳ chọn. Đặt bằng `-e TÊN=giá_trị` khi `claude mcp add`, hoặc trong mục `env` của Claude Desktop.
+
+| Biến | Mặc định | Ý nghĩa |
+|---|---|---|
+| `CODEX_ALLOWED_ROOTS` | (trống = mọi thư mục) | Chỉ cho làm việc trong các thư mục này. **Nên đặt** |
+| `CODEX_BIN` | tìm trong PATH | Đường dẫn tới codex, ví dụ `C:\Users\<tên>\AppData\Roaming\npm\codex.cmd` |
+| `CODEX_MODEL` | (theo Codex) | Model mặc định cho Codex |
+| `CODEX_REASONING_EFFORT` | (theo Codex) | Mức suy luận mặc định: `low`, `medium`, `high`... |
+| `CODEX_TIMEOUT_SEC` | 1800 | Thời gian tối đa mỗi lần chạy Codex |
+| `CODEX_VERIFY_TIMEOUT_SEC` | 300 | Thời gian tối đa mỗi lần chạy lệnh kiểm tra |
+| `CODEX_VERIFY_ALLOW` | `pytest,python,python3,py,npm,npx,node,pnpm,yarn,ffprobe,make,cargo,go,dotnet,mvn,gradle` | Chương trình được dùng làm lệnh kiểm tra (cách nhau bằng dấu phẩy) |
+| `CODEX_TEAM_MAX_SEC` | 3600 | Ngân sách thời gian cho cả một lần chạy nhóm |
+| `CODEX_MAX_PARALLEL` | 2 | Số Codex chạy cùng lúc trong `codex_run_parallel` |
+| `CODEX_LOG_KEEP` | 50 | Số log mới nhất giữ nguyên; cũ hơn được nén |
+| `CODEX_LOG_MAX_MB` | 50 | Tổng dung lượng file nén; vượt thì xoá file nén cũ nhất (luôn giữ file mới nhất) |
+| `AGY_BIN` / `AGY_MODEL` | tìm trong PATH / (theo agy) | Lệnh `agy` và model mặc định khi reviewer chạy bằng Gemini |
+
+**Hết giờ hoặc bạn bấm Esc** thì Codex bị dừng hẳn, kể cả tiến trình con (`codex.cmd` → `node`). Phần đã làm vẫn còn; nếu có `session_id` thì nhờ Claude `codex_followup` để làm tiếp.
+
+---
+
+## An toàn
+
+- **Sandbox**: Codex chỉ chạy `workspace-write` (sửa được trong thư mục dự án) hoặc `read-only`. Bridge **không** cho dùng `danger-full-access`. Codex được dặn không commit/push.
+- **Hạn mức**: mỗi lượt Codex (và Gemini) tốn hạn mức tài khoản của bạn.
+- **Lệnh kiểm tra chạy ngoài sandbox, với quyền của bạn**, trên code Codex vừa viết (test, `conftest.py`, script...). `CODEX_VERIFY_ALLOW` chỉ để tránh gọi nhầm chương trình, không phải rào bảo mật: `python`, `node`, `npx` vốn chạy được code bất kỳ. Chỉ dùng `codex_run_team` / `codex_run_parallel` có `verify_cmd` trên dự án bạn sẵn sàng chạy test.
+- Bridge coi Codex, Gemini và nội dung chúng trả về là **không tin cậy**:
+  - `session_id`, tên model, tên nhánh bắt đầu bằng `-` bị từ chối, nên không thể biến thành cờ của CLI (ví dụ cờ tắt sandbox).
+  - Commit lên nhánh `codex/*` **không chạy git hook** (kể cả husky/pre-commit), vì Codex sửa được hook nằm trong repo.
+  - `.codex-bridge/` là symlink/junction thì bridge từ chối ghi log; file log là symlink thì bị bỏ qua.
+  - Output của tiến trình con giữ tối đa 16 MB mỗi luồng; `timeout_sec`, `max_chars`, `limit`, `max_parallel` bị kẹp trong khoảng hợp lý.
+- **Đặt `CODEX_ALLOWED_ROOTS`**: để trống thì bridge nhận mọi thư mục.
+
+---
+
+## Xử lý sự cố
+
+| Hiện tượng | Cách xử lý |
+|---|---|
+| `claude mcp list` không thấy `codex-bridge` hoặc báo failed | Đăng ký lại ở bước 3 bằng **đường dẫn đầy đủ** tới `python.exe` trong `.venv` và `server.py`; thử chạy `.venv\Scripts\python server.py` xem có lỗi import không |
+| Báo không chạy được `codex` | Đặt `CODEX_BIN` trỏ tới `codex.cmd` (xem `where codex`) |
+| "… nằm ngoài CODEX_ALLOWED_ROOTS" | Thêm thư mục dự án vào `CODEX_ALLOWED_ROOTS` rồi đăng ký lại server |
+| "… không nằm trong CODEX_VERIFY_ALLOW" | Dùng chương trình có trong danh sách, hoặc thêm vào `CODEX_VERIFY_ALLOW` |
+| Kết quả có `warning` "Không đọc được session_id" | Codex CLI có thể đã đổi định dạng output; `codex_followup` không dùng được cho lần đó, giao lại bằng `codex_run_plan` và báo lỗi cho repo |
+| `timed_out: true` | Việc quá dài: chia plan nhỏ hơn, hoặc tăng `timeout_sec` / `CODEX_TIMEOUT_SEC`; nếu có `session_id` thì followup để làm tiếp |
+| Gemini không trả lời, bước reviewer có `fallback` | agy chưa cài, chưa đăng nhập hoặc hết hạn mức; lượt đó đã tự dùng Codex. Kiểm tra bằng `agy --version` |
+| "Repo chưa có commit nào" khi chạy song song | Commit một lần trước khi dùng `codex_run_parallel` |
+| "Đã có thư mục …" / "Nhánh codex/… đã tồn tại" | Gọi `codex_worktree_cleanup`, merge/xoá nhánh cũ, hoặc đổi tên việc |
+| "… là symlink hoặc trỏ ra ngoài dự án" | Xoá `<dự án>/.codex-bridge` (là symlink/junction) rồi chạy lại |
+| Vừa cập nhật mà hành vi vẫn như cũ | Khởi động lại Claude Code / Claude Desktop |
+| Console in lỗi `cp1252` với tiếng Việt | Lỗi hiển thị của console, không phải của code: đặt `PYTHONIOENCODING=utf-8` |
+
+---
+
+## Phát triển
 
 ```
 server.py                 điểm chạy: tạo server rồi mcp.run() qua stdio
 codex_bridge/
-  config.py               biến môi trường (CODEX_*), PLAN_HEADER
-  workspace.py            kiểm tra thư mục, ghi/đọc log trong .codex-bridge/
-  process.py              chạy tiến trình con có stdin + timeout; hết giờ/huỷ thì dừng cả cây tiến trình
+  config.py               biến môi trường (CODEX_*, AGY_*), PLAN_HEADER, các giới hạn
+  process.py              chạy tiến trình con: stdin, timeout, dừng cả cây tiến trình, giới hạn output
+  workspace.py            kiểm tra thư mục; ghi/đọc/nén log trong .codex-bridge/; clip, brief
   git.py                  git status / diff (chỉ đọc), dấu vân tay thay đổi
-  codex.py                gọi `codex exec`, đọc JSONL  ← phần duy nhất phụ thuộc Codex
+  codex.py                gọi `codex exec`, đọc JSONL   ← phần duy nhất phụ thuộc Codex CLI
   agy.py                  gọi Antigravity CLI (Gemini) chỉ đọc, cho vai reviewer
-  roles.py                các vai (implementer, tester, reviewer): lời dặn + sandbox
-  verify.py               chạy lệnh kiểm tra bất kỳ, rút gọn output
+  roles.py                các vai: lời dặn + sandbox; cài đặt theo vai
+  verify.py               chạy lệnh kiểm tra (allowlist, không qua shell)
   team.py                 vòng lặp nhiều vai và các rào chắn
-  worktree.py             tạo / commit / gỡ git worktree cho từng việc
+  worktree.py             tạo / commit / gỡ git worktree
   parallel.py             chạy nhiều việc cùng lúc, báo file trùng
-  tools.py                8 tool MCP, chỉ ghép các phần trên
-tests/                    test bằng Codex giả (không tốn hạn mức)
+  tools.py                8 tool MCP: chỉ ghép các phần trên
   prompts.py              prompt plan_for_codex
   app.py                  tạo FastMCP, đăng ký tool + prompt
+tests/                    test bằng Codex/agy giả (không tốn hạn mức)
+docs/luong-hoat-dong.html sơ đồ luồng hoạt động
 ```
 
-Chạy test: `.venv\Scripts\pip install -r requirements-dev.txt` rồi `.venv\Scripts\python -m pytest -q`.
+**Chạy test** (miễn phí, không gọi Codex thật):
 
-Muốn thêm một vai mới: thêm một `Role` vào `roles.py`. Muốn thêm một agent khác (ví dụ Gemini CLI): viết thêm một file cạnh `codex.py`, rồi gọi nó trong `tools.py`.
+```powershell
+.venv\Scripts\pip install -r requirements-dev.txt
+.venv\Scripts\python -m pytest -q
+```
 
-## Lưu ý an toàn
+**Mở rộng:**
+- Thêm tool: một hàm `async` trong `tools.py` rồi thêm vào `ALL_TOOLS`. Chữ ký hàm thành schema, docstring thành mô tả Claude đọc, nên viết docstring cẩn thận.
+- Thêm vai: một `Role` trong `roles.py`.
+- Thêm agent khác: một module cạnh `codex.py`, trả về cùng dạng dict (`exit_code`, `session_id`, `codex_report`, `errors`, `stderr_tail`), như `agy.py`.
 
-- Sandbox mặc định là `workspace-write` (Codex chỉ sửa được trong thư mục dự án). Server **không** cho dùng `danger-full-access`.
-- Codex được dặn không commit/push. Bạn vẫn nên dùng git để dễ hoàn tác: `git checkout .`
-- Mỗi lần chạy Codex tốn hạn mức tài khoản OpenAI của bạn.
-- **Lệnh kiểm tra (`verify_cmd`) chạy ngoài sandbox, với quyền của bạn**, trên code mà Codex vừa viết (test, `conftest.py`, script...). `CODEX_VERIFY_ALLOW` chỉ chặn nhầm chương trình chứ không phải rào bảo mật: `python`, `node`, `npx` vốn chạy được code bất kỳ. Chỉ dùng `codex_run_team` / `codex_run_parallel` trên dự án bạn sẵn sàng chạy test.
-- Server coi Codex, agy và nội dung chúng trả về là không tin cậy:
-  - `session_id`, tên model, tên nhánh bắt đầu bằng `-` bị từ chối (không thể biến thành cờ của CLI, ví dụ cờ tắt sandbox).
-  - Commit lên nhánh `codex/*` **không chạy git hook** (kể cả husky/pre-commit), vì Codex sửa được hook nằm trong repo.
-  - `.codex-bridge/` là symlink/junction thì server từ chối ghi log; file log là symlink thì bị bỏ qua.
-  - Output của tiến trình con giữ tối đa 16 MB mỗi luồng (bỏ khúc giữa); `timeout_sec`, `max_chars`, `limit`, `max_parallel` bị kẹp trong khoảng hợp lý.
-- Nên đặt `CODEX_ALLOWED_ROOTS`: để trống thì server nhận mọi thư mục.
+Quy ước: commit theo Conventional Commits (`fix(team): ...`); tài liệu, docstring, thông báo lỗi bằng tiếng Việt; lời dặn gửi cho Codex bằng tiếng Anh.
 
 ## Giấy phép
 
-MIT — xem file [LICENSE](LICENSE).
+MIT. Xem [LICENSE](LICENSE).
