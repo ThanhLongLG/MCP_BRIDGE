@@ -36,11 +36,26 @@ def clip(text: str, limit: int) -> str:
     return f"{text[:head]}\n\n[... bỏ {cut} ký tự ở giữa, bản đầy đủ trong report_log ...]\n\n{text[-tail:]}"
 
 
-def save_log(cwd: Path, kind: str, content: str, ext: str = "md") -> str:
+def _log_dir(cwd: Path) -> Path:
+    """<cwd>/.codex-bridge, từ chối nếu là symlink: Codex ghi được vào dự án, symlink trỏ ra ngoài
+    sẽ khiến server ghi/nén/xoá file ở nơi khác hoặc đọc file bí mật vào ngữ cảnh của Claude."""
     log_dir = cwd / LOG_DIR_NAME
+    # is_symlink() không nhận ra junction của Windows; resolve() thì có đi theo junction.
+    if log_dir.is_symlink() or (log_dir.exists() and log_dir.resolve() != cwd.resolve() / LOG_DIR_NAME):
+        raise ValueError(f"{log_dir} là symlink hoặc trỏ ra ngoài dự án: xoá nó rồi chạy lại.")
+    return log_dir
+
+
+def _real_files(log_dir: Path) -> list[Path]:
+    """File log thật trong thư mục log (bỏ symlink)."""
+    return [f for f in log_dir.iterdir() if f.is_file() and not f.is_symlink()]
+
+
+def save_log(cwd: Path, kind: str, content: str, ext: str = "md") -> str:
+    log_dir = _log_dir(cwd)
     log_dir.mkdir(exist_ok=True)
     gitignore = log_dir / ".gitignore"
-    if not gitignore.exists():
+    if not gitignore.exists() and not gitignore.is_symlink():
         gitignore.write_text("*\n", encoding="utf-8")
     stem = f"{datetime.now():%Y%m%d-%H%M%S}-{kind}"
     path = log_dir / f"{stem}.{ext}"
@@ -69,14 +84,17 @@ def rotate_logs(log_dir: Path, keep: int | None = None, max_mb: float | None = N
     """
     keep = config.LOG_KEEP if keep is None else keep
     max_mb = config.LOG_MAX_MB if max_mb is None else max_mb
-    loose = sorted(f for f in log_dir.iterdir() if f.is_file() and f.name[:8].isdigit())
+    loose = sorted(f for f in _real_files(log_dir) if f.name[:8].isdigit())
     archived = 0
     if len(loose) > keep + LOG_BATCH:
         by_month: dict[str, list[Path]] = {}
         for f in loose[: len(loose) - keep]:
             by_month.setdefault(f.name[:6], []).append(f)
         for month, files in by_month.items():
-            with zipfile.ZipFile(log_dir / f"archive-{month}.zip", "a", zipfile.ZIP_DEFLATED) as zf:
+            archive = log_dir / f"archive-{month}.zip"
+            if archive.is_symlink():
+                continue  # không ghi xuyên qua symlink ra ngoài dự án
+            with zipfile.ZipFile(archive, "a", zipfile.ZIP_DEFLATED) as zf:
                 names = set(zf.namelist())
                 for f in files:
                     arc = f.name
@@ -89,7 +107,7 @@ def rotate_logs(log_dir: Path, keep: int | None = None, max_mb: float | None = N
             for f in files:
                 f.unlink()
                 archived += 1
-    archives = sorted(log_dir.glob(ARCHIVE_GLOB))
+    archives = sorted(f for f in _real_files(log_dir) if f.match(ARCHIVE_GLOB))
     deleted = []
     while len(archives) > 1 and sum(a.stat().st_size for a in archives) > max_mb * 1024 * 1024:
         oldest = archives.pop(0)
@@ -99,12 +117,13 @@ def rotate_logs(log_dir: Path, keep: int | None = None, max_mb: float | None = N
 
 
 def list_logs(cwd: Path, limit: int) -> list[dict]:
-    log_dir = cwd / LOG_DIR_NAME
+    log_dir = _log_dir(cwd)
     if not log_dir.exists():
         return []
-    files = sorted(log_dir.glob("*.md"), reverse=True)[:limit]
+    real = _real_files(log_dir)
+    files = sorted((f for f in real if f.suffix == ".md"), reverse=True)[:limit]
     out = [{"file": f.name, "preview": f.read_text(encoding="utf-8")[:500]} for f in files]
-    archives = sorted(a.name for a in log_dir.glob(ARCHIVE_GLOB))
+    archives = sorted(a.name for a in real if a.match(ARCHIVE_GLOB))
     if archives:
         out.append({"file": "(log cũ hơn đã nén)", "preview": ", ".join(archives)})
     return out
