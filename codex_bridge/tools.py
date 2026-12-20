@@ -136,8 +136,9 @@ async def codex_run_team(
     """Giao một mục tiêu cho NHÓM Codex chia vai và tự lặp tới khi đạt, có giới hạn.
 
     Luồng: implementer làm theo plan -> tester viết test (nếu write_tests) -> server chạy
-    `verify_cmd` -> reviewer đọc diff (nếu review, chỉ đọc) -> chưa đạt thì implementer sửa
-    trong cùng phiên, lặp tối đa `max_rounds` vòng và `max_codex_calls` lượt Codex.
+    `verify_cmd` -> reviewer đọc diff (nếu review, chỉ đọc; CHỈ khi kiểm tra đã đạt) -> chưa đạt thì
+    implementer sửa trong cùng phiên, lặp tối đa `max_rounds` vòng và `max_codex_calls` lượt agent
+    (tính cả Codex lẫn agy).
 
     `verify_cmd` là MỘT lệnh bất kỳ, exit code 0 = đạt, ví dụ "pytest -q", "npm test",
     "python scripts/check_video.py". Không qua shell (không &&, |); chương trình phải nằm trong
@@ -149,6 +150,8 @@ async def codex_run_team(
     stuck_same_failure | tester_touched_source | verify_timeout | final_verify_failed |
     codex_budget_exhausted | time_budget_exhausted | <role>_failed | no_session_id.
     Luôn tự xem lại `rounds` và diff trước khi báo người dùng; dù status là passed cũng vậy.
+    Trong `steps`, chỉ bước cuối và lần review cuối có `report`; các bước khác chỉ có `brief`
+    (mục câu hỏi/lỗi của báo cáo), bản đầy đủ ở `report_log`.
     Model và mức suy luận: bỏ trống = dùng mặc định của Codex (model mới nhất, effort trong cấu hình
     Codex, thường là medium). Chỉ đặt khi người dùng yêu cầu.
     `role_settings` chọn riêng cho từng vai, ví dụ
@@ -191,6 +194,7 @@ async def codex_run_parallel(
     codex_run_team, không có thì một Codex. Tối đa `max_parallel` Codex cùng lúc; tất cả dùng chung
     hạn mức của tài khoản. Với commit=True, kết quả mỗi việc được commit lên nhánh riêng của nó.
 
+    Mỗi việc trả `brief` (mục câu hỏi/lỗi trong báo cáo của Codex), bản đầy đủ ở `report_log`.
     Server KHÔNG merge. Sau đó: xem `overlapping_files` (nguy cơ xung đột), review từng nhánh bằng
     codex_review_branch, hỏi người dùng trước khi merge, rồi gọi codex_worktree_cleanup.
     `model`, `reasoning_effort`, `role_settings`: như codex_run_team.

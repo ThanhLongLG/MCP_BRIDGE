@@ -36,6 +36,28 @@ def clip(text: str, limit: int) -> str:
     return f"{text[:head]}\n\n[... bỏ {cut} ký tự ở giữa, bản đầy đủ trong report_log ...]\n\n{text[-tail:]}"
 
 
+# Mục quan trọng nhất trong báo cáo của từng vai (implementer, tester, reviewer).
+_BRIEF_HEADERS = ("## Problems", "## Concerns", "## Issues")
+BRIEF_CHARS = 400
+
+
+def brief(report: str) -> str:
+    """Chỉ lấy mục câu hỏi / lo ngại / lỗi của báo cáo, để trả về thay cho cả báo cáo.
+
+    Không có mục đó thì rút gọn cả báo cáo. Bản đầy đủ vẫn nằm trong report_log.
+    """
+    lines = report.strip().splitlines()
+    for i, line in enumerate(lines):
+        if line.strip().startswith(_BRIEF_HEADERS):
+            body = []
+            for rest in lines[i + 1 :]:
+                if rest.startswith("## "):
+                    break
+                body.append(rest)
+            return clip("\n".join(body).strip() or "none", BRIEF_CHARS)
+    return clip(report.strip(), BRIEF_CHARS)
+
+
 def _log_dir(cwd: Path) -> Path:
     """<cwd>/.codex-bridge, từ chối nếu là symlink: Codex ghi được vào dự án, symlink trỏ ra ngoài
     sẽ khiến server ghi/nén/xoá file ở nơi khác hoặc đọc file bí mật vào ngữ cảnh của Claude."""

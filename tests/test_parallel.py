@@ -92,6 +92,7 @@ def test_task_with_verify_runs_team(repo, monkeypatch):
     t = out["tasks"][0]
     assert t["status"] == "passed" and t["rounds"] == 1
     assert t["codex_calls"] == 3  # implementer + tester + reviewer
+    assert "brief" in t and "report" not in t and t["report_log"]
 
 
 def test_warns_about_uncommitted_main(repo, monkeypatch):

@@ -1,7 +1,9 @@
 """Vòng lặp nhiều vai: implementer -> (tester) -> kiểm tra -> (reviewer) -> sửa lại, có rào chắn.
 
-Server tự chạy lệnh kiểm tra (không tốn lượt Codex). Mỗi vòng tốn tối đa 2 lượt Codex
-(reviewer + implementer sửa), cộng 1-2 lượt ở đầu (implementer, tester).
+Server tự chạy lệnh kiểm tra (không tốn lượt Codex). Reviewer chỉ được gọi khi kiểm tra đã đạt:
+test còn fail thì implementer đằng nào cũng phải sửa, review lúc đó tốn lượt mà ít giá trị.
+Mỗi vòng tốn tối đa 2 lượt (reviewer + implementer sửa), cộng 1-2 lượt ở đầu (implementer, tester).
+Ngân sách `max_codex_calls` tính mọi lượt agent: Codex và agy.
 """
 
 from __future__ import annotations
@@ -28,7 +30,7 @@ from .roles import (
     reviewer_approved,
 )
 from .verify import parse_cmd, run_verify
-from .workspace import clip, save_log
+from .workspace import brief, clip, save_log
 
 REVIEW_DIFF_CHARS = 20000
 
@@ -94,7 +96,7 @@ async def run_team(
         out["note"] = "Không phải git repo: không phát hiện được 'bị kẹt' và không kiểm tra được tester sửa file nào."
 
     def budget_reason() -> str | None:
-        if out["codex_calls"] >= max_codex_calls:
+        if out["codex_calls"] + out.get("agy_calls", 0) >= max_codex_calls:
             return "codex_budget_exhausted"
         if time.monotonic() - t0 > TEAM_MAX_SEC:
             return "time_budget_exhausted"
@@ -146,6 +148,13 @@ async def run_team(
         verifies = [r["verify"] for r in out["rounds"] if "verify" in r]
         for v in verifies[:-1]:
             v.pop("output_tail", None)
+        # Chỉ bước cuối và lần review cuối giữ báo cáo; bước khác chỉ còn `brief` + `report_log`.
+        steps = out["steps"]
+        keep = {len(steps) - 1}
+        keep.update([i for i, s in enumerate(steps) if s["role"] == "reviewer"][-1:])
+        for i, s in enumerate(steps):
+            if i not in keep and "report" in s:
+                s["brief"] = brief(s.pop("report"))
         if git:
             out.update(await git_summary(cwd))
         out["elapsed_sec"] = round(time.monotonic() - t0)
@@ -195,7 +204,7 @@ async def run_team(
             break
 
         rv = None
-        if review:
+        if review and v["passed"]:
             d = await git_diff(cwd, REVIEW_DIFF_CHARS) if git else {}
             prompt = (
                 f"{REVIEWER.header}\n{task}\n## Verification\n`{v['cmd']}` -> "

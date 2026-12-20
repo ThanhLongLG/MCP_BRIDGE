@@ -87,6 +87,15 @@ def test_reviewer_runs_on_agy(repo, monkeypatch):
     assert out["steps"][-1]["engine"] == "agy" and gem.prompts[0].startswith("You are the REVIEWER")
 
 
+def test_agy_calls_count_toward_budget(repo, monkeypatch):
+    fake = FakeCodex(repo, implementer=[write("tinh.py", FIXED)], tester=[TEST_FILE], reviewer=[])
+    gem = FakeAgy(_ok("## Issues\n- tinh.py:1 x -> y\nVERDICT: CHANGES_REQUESTED"))
+    out = _run(fake, gem, monkeypatch, repo, max_codex_calls=3, role_settings={"reviewer": RoleSetting(engine="agy")})
+    # 2 lượt Codex + 1 lượt agy = 3: implementer không được gọi thêm để sửa.
+    assert out["status"] == "codex_budget_exhausted"
+    assert out["codex_calls"] == 2 and out["agy_calls"] == 1
+
+
 def test_agy_failure_falls_back_to_codex(repo, monkeypatch):
     fake = FakeCodex(repo, implementer=[write("tinh.py", FIXED)], tester=[TEST_FILE], reviewer=[verdict("APPROVE")])
     gem = FakeAgy({"exit_code": 1, "session_id": None, "codex_report": "", "errors": ["quota"], "stderr_tail": "x"})

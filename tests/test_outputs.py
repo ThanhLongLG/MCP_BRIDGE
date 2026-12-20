@@ -123,3 +123,15 @@ def test_git_summary_keeps_vietnamese_file_names(repo):
     (repo / "báo_cáo.py").write_text("x = 1\n", encoding="utf-8")
     out = asyncio.run(git_summary(repo))
     assert any("báo_cáo.py" in line for line in out["changed_files"])
+
+
+def test_brief_keeps_only_the_problems_section():
+    from codex_bridge.workspace import BRIEF_CHARS, brief
+
+    report = "## Done\n- did x\n## Files changed\n- a.py\n## Problems / questions for the planner\n- step 3 unclear\n"
+    assert brief(report) == "- step 3 unclear"
+    tester = "## Tests added\n- t.py\n## Concerns about the implementation\n- none"
+    assert brief(tester) == "- none"
+    review = "## Issues\n- a.py:1 bug -> fix\nVERDICT: CHANGES_REQUESTED"
+    assert brief(review) == "- a.py:1 bug -> fix\nVERDICT: CHANGES_REQUESTED"
+    assert len(brief("x" * 5000)) < BRIEF_CHARS + 100  # không có mục nào: rút gọn cả báo cáo
