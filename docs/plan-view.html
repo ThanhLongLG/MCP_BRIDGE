@@ -40,6 +40,33 @@
   .node.touched::after, .chip.touched::after { content: "✎"; margin-left: 5px; color: var(--done); font-weight: 700; }
   .node.fresh { box-shadow: 0 0 0 4px color-mix(in srgb, var(--done) 45%, transparent); }
   .chip.touched { background: color-mix(in srgb, var(--done) 25%, var(--card)); }
+  .box .edited { margin-top: 8px; font-size: 12px; color: var(--done); font-weight: 600; }
+  /* Chỗ đã sửa: nhóm theo bước, mỗi file một dòng, bấm mở diff. */
+  .group { margin-bottom: 18px; }
+  .group:last-child { margin-bottom: 0; }
+  .group h3 { font-size: 14px; margin: 0 0 2px; }
+  .group .why { color: var(--muted); font-size: 13px; margin-bottom: 8px; }
+  .group.flash { animation: flash 1.2s; border-radius: 8px; }
+  @keyframes flash { 0% { background: color-mix(in srgb, var(--doing) 30%, transparent); } 100% { background: transparent; } }
+  details.edit { border: 1px solid var(--line); border-radius: 8px; margin-bottom: 6px; overflow: hidden; }
+  details.edit summary { cursor: pointer; padding: 7px 10px; display: flex; gap: 10px; align-items: baseline; list-style: none; }
+  details.edit summary::-webkit-details-marker { display: none; }
+  details.edit summary::before { content: "▸"; color: var(--muted); }
+  details.edit[open] summary::before { content: "▾"; }
+  details.edit summary:hover { background: var(--idle); }
+  .edit .f { font-family: ui-monospace, Consolas, monospace; font-weight: 600; }
+  .add { color: var(--done); font-family: ui-monospace, Consolas, monospace; }
+  .del { color: #ef4444; font-family: ui-monospace, Consolas, monospace; }
+  .tag { font-size: 11px; padding: 0 6px; border-radius: 4px; background: var(--idle); color: var(--muted); }
+  .edit .at { margin-left: auto; color: var(--muted); font-size: 12px; }
+  pre.diff { margin: 0; padding: 8px 0; overflow: auto; max-height: 480px; font: 12px/1.45 ui-monospace, Consolas, monospace;
+             border-top: 1px solid var(--line); background: color-mix(in srgb, var(--bg) 60%, var(--card)); }
+  pre.diff span { display: block; padding: 0 12px; white-space: pre; }
+  pre.diff .a { background: color-mix(in srgb, var(--done) 16%, transparent); }
+  pre.diff .d { background: color-mix(in srgb, #ef4444 16%, transparent); }
+  pre.diff .h { color: var(--todo); }
+  pre.diff .m { color: var(--muted); }
+  .cut { color: var(--muted); font-size: 12px; padding: 6px 12px; border-top: 1px dashed var(--line); }
   .log { margin: 0; padding: 0; list-style: none; font-size: 13px; max-height: 260px; overflow: auto; }
   .log li { display: grid; grid-template-columns: 70px 60px 1fr; gap: 8px; padding: 4px 0; border-bottom: 1px dashed var(--line); }
   .log .t { color: var(--muted); font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
@@ -93,6 +120,11 @@
     <ol class="flow" id="steps"></ol>
   </section>
 
+  <section class="card" id="editcard">
+    <h2>Chỗ đã sửa (bấm vào file để xem diff so với HEAD)</h2>
+    <div id="edits"></div>
+  </section>
+
   <section class="card">
     <h2>Module bị đụng tới</h2>
     <div class="legend">
@@ -142,6 +174,34 @@ function key(path) {
 
 function esc(s) {
   return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+// File nào đang mở diff thì giữ mở sau khi trang tự làm mới.
+const openSet = new Set(JSON.parse(localStorage.getItem("planOpen") || "[]"));
+
+function diffHtml(diff) {
+  return String(diff || "").split("\n").map(ln => {
+    const c = ln.startsWith("@@") ? "h"
+      : /^(diff |index |--- |\+\+\+ |new file|deleted file)/.test(ln) ? "m"
+      : ln[0] === "+" ? "a" : ln[0] === "-" ? "d" : "";
+    return `<span class="${c}">${esc(ln) || " "}</span>`;
+  }).join("");
+}
+
+function editRow(group, e) {
+  const by = e.by === "codex" ? "Codex" : "Claude";
+  const empty = !e.diff;
+  return `<details class="edit" data-k="${esc(group + ":" + e.file)}">
+    <summary><span class="f">${esc(e.file)}</span>
+      <span class="add">+${e.plus || 0}</span><span class="del">−${e.minus || 0}</span>
+      ${e.new ? '<span class="tag">file mới</span>' : ""}${e.ignored ? '<span class="tag">gitignore</span>' : ""}<span class="tag">${by}</span>
+      ${e.why ? `<span>${esc(by === "Codex" ? "Codex ghi: " + e.why : e.why)}</span>` : ""}
+      <span class="at">${esc(String(e.at || "").slice(11))}</span></summary>
+    ${e.ignored ? '<div class="cut">File bị gitignore: không lưu nội dung diff.</div>'
+      : empty ? '<div class="cut">Không còn khác HEAD (đã hoàn tác hoặc đã commit).</div>'
+            : `<pre class="diff">${diffHtml(e.diff)}</pre>`}
+    ${e.truncated ? '<div class="cut">Diff dài, chỉ hiện phần đầu. Xem đủ bằng git diff.</div>' : ""}
+  </details>`;
 }
 
 function render(plan) {
@@ -195,8 +255,29 @@ function render(plan) {
       <div class="box"><div class="st">${LABEL[st]}</div>
       <div class="text">${esc(s.text || "")}</div>
       ${files.length ? `<div class="chips">${(s.files || []).map(f => `<span class="chip${touchedSet.has(key(f)) ? " touched" : ""}">${esc(f)}</span>`).join("")}</div>` : ""}
-      ${s.note ? `<div class="note">${esc(s.note)}</div>` : ""}</div></li>`;
+      ${s.note ? `<div class="note">${esc(s.note)}</div>` : ""}
+      ${(s.edits || []).length ? `<div class="edited">✎ ${s.edits.length} file đã sửa ↓</div>` : ""}</div></li>`;
   }).join("") : `<li class="empty">Chưa có <code>.codex-bridge/plan.js</code>. Hãy nhờ Claude tạo, hoặc chọn file ở góc trên.</li>`;
+
+  // Chỗ đã sửa: mỗi bước có edits thành một nhóm, mục đích = tên bước + ghi chú.
+  const groups = steps.map((s, i) => ({ id: "g" + i, title: `Bước ${i + 1}: ${s.text || ""}`, why: s.note, edits: s.edits || [] }));
+  groups.push({ id: "gx", title: "Ngoài kế hoạch", why: "Sửa khi không có bước nào đang làm", edits: (plan && plan.edits) || [] });
+  const shown = groups.filter(g => g.edits.length);
+  document.getElementById("editcard").style.display = shown.length ? "" : "none";
+  document.getElementById("edits").innerHTML = shown.map(g => `<div class="group" id="${g.id}">
+      <h3>${esc(g.title)}</h3>${g.why ? `<div class="why">Mục đích: ${esc(g.why)}</div>` : ""}
+      ${g.edits.map(e => editRow(g.id, e)).join("")}</div>`).join("");
+  document.querySelectorAll("details.edit").forEach(d => {
+    d.open = openSet.has(d.dataset.k);
+    d.ontoggle = () => { d.open ? openSet.add(d.dataset.k) : openSet.delete(d.dataset.k);
+                         localStorage.setItem("planOpen", JSON.stringify([...openSet])); };
+  });
+  document.querySelectorAll("li.step").forEach((li, i) => li.onclick = () => {
+    const g = document.getElementById("g" + i);
+    if (!g) return;
+    g.scrollIntoView({ behavior: "smooth", block: "start" });
+    g.classList.remove("flash"); void g.offsetWidth; g.classList.add("flash");
+  });
 
   const activity = (plan && plan.activity) || [];
   document.getElementById("logcard").style.display = activity.length ? "" : "none";

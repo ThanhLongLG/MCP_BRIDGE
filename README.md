@@ -211,7 +211,7 @@ Mọi thứ tool trả về đều đi vào ngữ cảnh của Claude, nên brid
 
 ### Xem kế hoạch bằng hình
 
-Mở `docs/plan-view.html` để thấy Claude định sửa gì và đã sửa tới đâu: các bước có màu theo trạng thái, sơ đồ module tô sáng file bị đụng, danh sách file vừa sửa. Dữ liệu lấy từ `.codex-bridge/plan.js` (Claude viết kế hoạch, hook `scripts/plan_touch.py` tự ghi file vừa sửa). Bật "Tự làm mới" để trang tự cập nhật.
+Mở `docs/plan-view.html` để thấy Claude định sửa gì và đã sửa tới đâu: các bước có màu theo trạng thái, sơ đồ module tô sáng file bị đụng, và mục "Chỗ đã sửa" xếp theo từng bước: mỗi file một dòng (`+thêm −bớt`), bấm vào để mở diff so với HEAD. Dữ liệu lấy từ `.codex-bridge/plan.js` (Claude viết kế hoạch, hook `scripts/plan_touch.py` tự ghi file vừa sửa kèm diff thật từ git, gắn vào bước đang làm). Bật "Tự làm mới" để trang tự cập nhật.
 
 ---
 
