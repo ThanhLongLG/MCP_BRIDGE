@@ -13,12 +13,12 @@ import asyncio
 import json
 import os
 import re
-import shutil
+import time
 from datetime import datetime
 from pathlib import Path
 
-from .git import changed_paths, file_hashes, head_time, is_git_repo, path_diff
-from .workspace import _log_dir
+from .git import changed_paths, file_hashes, head_time, is_git_repo, path_diff, tracked_files
+from .workspace import _log_dir, clip
 
 PLAN_FILE = "plan.js"
 PAGE_FILE = "plan-view.html"
@@ -128,10 +128,61 @@ def _archive_if_stale(log_dir: Path, plan_path: Path, head_ts: float | None) -> 
     os.replace(plan_path, dest)
 
 
-def _attach(plan: dict, entry: dict) -> None:
-    """Gắn vào bước "doing" đầu tiên; không có thì vào danh sách ngoài kế hoạch. Cùng file thì giữ bản mới."""
+TREE_DEPTH = 3  # sâu hơn thì gộp vào thư mục cấp 3
+TREE_MAX_DIRS = 400  # quá thì chỉ giữ 2 cấp
+
+
+def tree_of(paths: list[str]) -> dict:
+    """Cây thư mục gọn cho trang: {"dirs": {thư mục: số file trực tiếp}, "total": n}. "" = thư mục gốc.
+
+    Không lưu tên file (dự án lớn sẽ rất nặng); trang tự thêm các file có trong kế hoạch / đã sửa.
+    Giữ khớp với scripts/plan_touch.py.
+    """
+    def count(depth: int) -> dict[str, int]:
+        dirs: dict[str, int] = {}
+        for p in paths:
+            parts = _norm(p).split("/")[:-1][:depth]
+            d = "/".join(parts)
+            dirs[d] = dirs.get(d, 0) + 1
+        return dirs
+
+    dirs = count(TREE_DEPTH)
+    if len(dirs) > TREE_MAX_DIRS:
+        dirs = count(2)
+    return {"dirs": dict(sorted(dirs.items())), "total": len(paths)}
+
+
+async def _tree(root: Path) -> dict | None:
+    try:
+        files = await tracked_files(root)
+        return tree_of(files) if files else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _norm(path: str) -> str:
+    return str(path).replace("\\", "/").removeprefix("./")
+
+
+def _attach(plan: dict, entry: dict, head_ts: float | None = None) -> None:
+    """Gắn vào bước "doing" đầu tiên; không có thì vào danh sách ngoài kế hoạch. Cùng file thì giữ bản mới.
+
+    Bước "doing" bị bỏ quên (đã có commit sau lần đầu nó nhận chỗ sửa, `since`) không hứng chỗ sửa mới:
+    đưa vào ngoài kế hoạch với `stale_step`. File không có trong `files` của bước thì đánh dấu `off_step`.
+    Giữ khớp với scripts/plan_touch.py.
+    """
     steps = plan.get("steps") if isinstance(plan.get("steps"), list) else []
-    holder = next((s for s in steps if isinstance(s, dict) and s.get("status") == "doing"), plan)
+    step = next((s for s in steps if isinstance(s, dict) and s.get("status") == "doing"), None)
+    holder = plan
+    if step is not None:
+        since = step.setdefault("since", time.time())
+        if head_ts is not None and isinstance(since, (int, float)) and since < head_ts:
+            entry["stale_step"] = str(step.get("text", ""))[:120]
+        else:
+            holder = step
+            files = {_norm(f) for f in step.get("files", []) if isinstance(f, str)}
+            if files and _norm(entry["file"]) not in files:
+                entry["off_step"] = True
     edits = [e for e in holder.get("edits", []) if e.get("file") != entry["file"]]
     holder["edits"] = edits + [entry]
 
@@ -163,6 +214,8 @@ async def record(cwd: Path, before: dict[str, str] | None, report: str, label: s
         diffs = {p: await path_diff(cwd, p) for p in changed}
         purposes = files_changed(report or "")
         now = _now()
+        head_ts = await head_time(plan_root or cwd)
+        tree = await _tree(plan_root or cwd)
 
         def apply(plan: dict) -> None:
             for p in changed:
@@ -173,10 +226,12 @@ async def record(cwd: Path, before: dict[str, str] | None, report: str, label: s
                     "plus": sum(ln.startswith("+") for ln in body),
                     "minus": sum(ln.startswith("-") for ln in body),
                     "new": new, "truncated": len(diff) > DIFF_MAX, "diff": diff[:DIFF_MAX],
-                })
+                }, head_ts)
                 plan["touched"] = [p] + [f for f in plan.get("touched", []) if f != p]
                 plan.setdefault("activity", []).insert(0, {"at": now, "file": p, "tool": f"Codex ({label})"})
             plan["activity"] = plan.get("activity", [])[:ACTIVITY_MAX]
+            if tree:
+                plan["tree"] = tree
             if changed:
                 plan["updated"] = now
 
@@ -238,11 +293,14 @@ async def run_start(root: Path, tool: str, title: str) -> str | None:
     """Mở một lần chạy; trả id để gửi sự kiện (None = không ghi được, các hàm sau tự bỏ qua)."""
     run_id = f"{datetime.now():%Y%m%d-%H%M%S-%f}"
     try:
+        tree = await _tree(root)
         def apply(plan: dict) -> None:
             runs = [r for r in plan.get("runs", []) if isinstance(r, dict)]
             runs.insert(0, {"id": run_id, "tool": tool, "title": title[:200], "started": _now(),
                             "status": "running", "events": []})
             plan["runs"] = runs[:RUNS_MAX]
+            if tree:
+                plan["tree"] = tree
             plan["updated"] = _now()
 
         await _update(root, apply)
@@ -271,6 +329,56 @@ async def run_event(root: Path, run_id: str | None, key: str, title: str, state:
         await _update(root, apply, archive=False)
     except Exception:  # noqa: BLE001
         pass
+
+
+def page_path(root: Path) -> str | None:
+    """Đường dẫn trang plan-view của dự án nếu đã có."""
+    try:
+        page = _log_dir(root) / PAGE_FILE
+        return str(page) if page.is_file() else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+async def run_abort(root: Path, run_id: str | None, exc: BaseException) -> None:
+    """Tool lỗi văng ra giữa chừng: đóng lần chạy ("error") để trang không kẹt ở "đang chạy".
+
+    shield: kể cả khi tool bị huỷ (CancelledError) vẫn cố ghi xong; mọi lỗi ở đây bị nuốt.
+    """
+    try:
+        await asyncio.shield(run_end(root, run_id, "error", error=f"{type(exc).__name__}: {exc}"[:300]))
+    except BaseException:  # noqa: BLE001 - lỗi gốc mới là thứ cần ném tiếp
+        pass
+
+
+async def run_codex(cwd: Path, tool: str, title: str, label: str, writes: bool, exec_fn) -> dict:
+    """Một lượt Codex có tiến độ trên trang (codex_run_plan, codex_followup).
+
+    Mở lần chạy ngay từ đầu (trang có sẵn, hiện "đang chạy"), gọi `exec_fn()`, ghi file đã đổi,
+    đóng lần chạy. Kết quả thêm `plan_view` nếu có trang.
+    """
+    before = await snapshot(cwd) if writes else None
+    run_id = await run_start(cwd, tool, title)
+    await run_event(cwd, run_id, "codex", "Codex", "running")
+    try:
+        res = await exec_fn()
+    except BaseException as e:
+        await run_abort(cwd, run_id, e)
+        raise
+    ok = res.get("exit_code") == 0
+    await run_event(cwd, run_id, "codex", "Codex", "ok" if ok else "fail", clip(res.get("codex_report", ""), DETAIL_MAX))
+    page = await record(cwd, before, res.get("codex_report", ""), label)
+    await run_end(cwd, run_id, "done" if ok else "failed", codex_calls=1)
+    if page := page or page_path(cwd):
+        res["plan_view"] = page
+    return res
+
+
+def title_of(text: str) -> str:
+    """Dòng đầu có chữ của plan, bỏ tiền tố "Goal:", để làm tên lần chạy."""
+    line = next((ln.strip() for ln in (text or "").splitlines() if ln.strip()), "")
+    line = re.sub(r"^(#+\s*)?(goal|mục tiêu)\s*:?\s*", "", line, flags=re.I)
+    return line[:120] or "Codex"
 
 
 async def run_end(root: Path, run_id: str | None, status: str, **extra) -> None:

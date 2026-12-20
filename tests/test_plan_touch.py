@@ -193,6 +193,43 @@ def test_oversized_plan_drops_oldest_diffs(monkeypatch):
     assert plan["edits"][0]["dropped"] and plan["edits"][3]["diff"]
 
 
+def test_stale_doing_step_sends_edit_to_unplanned(tmp_path):
+    import time
+
+    _repo(tmp_path)
+    p = _plan(tmp_path, {"steps": [{"text": "cũ", "status": "doing", "files": ["a.py"], "since": time.time() - 3600}]})
+    (tmp_path / "a.py").write_text("changed\n", encoding="utf-8")
+    plan_touch.record(_event(tmp_path / "a.py"), tmp_path, "t")
+    plan = plan_touch.load(p)
+    assert "edits" not in plan["steps"][0] and plan["edits"][0]["stale_step"] == "cũ"
+
+
+def test_file_outside_step_list_is_flagged(tmp_path):
+    _repo(tmp_path)
+    p = _plan(tmp_path, {"steps": [{"text": "s", "status": "doing", "files": ["b.py"]}]})
+    (tmp_path / "a.py").write_text("changed\n", encoding="utf-8")
+    plan_touch.record(_event(tmp_path / "a.py"), tmp_path, "t")
+    (e,) = plan_touch.load(p)["steps"][0]["edits"]
+    assert e["off_step"] is True
+
+
+def test_script_runs_end_to_end_as_a_hook(tmp_path):
+    # main() nuốt mọi lỗi: chạy như Claude Code chạy hook để bắt lỗi im lặng (vd. thiếu import).
+    import os
+    import subprocess
+    import sys
+
+    _repo(tmp_path)
+    p = _doing_plan(tmp_path)
+    (tmp_path / "a.py").write_text("changed\n", encoding="utf-8")
+    event = json.dumps({"tool_name": "Edit", "tool_input": {"file_path": str(tmp_path / "a.py")}})
+    proc = subprocess.run([sys.executable, str(SCRIPT)], input=event.encode(), capture_output=True,
+                          env={**os.environ, "CLAUDE_PROJECT_DIR": str(tmp_path)}, timeout=30)
+    assert proc.returncode == 0
+    (e,) = plan_touch.load(p)["steps"][1]["edits"]
+    assert e["file"] == "a.py" and "+changed" in e["diff"]
+
+
 def test_ignored_file_is_recorded_without_content(tmp_path):
     _repo(tmp_path)
     (tmp_path / ".gitignore").write_text("secret.md\n", encoding="utf-8")
@@ -203,3 +240,11 @@ def test_ignored_file_is_recorded_without_content(tmp_path):
     (e,) = plan_touch.load(p)["steps"][1]["edits"]
     assert e["ignored"] and e["diff"] == "" and not e["new"]
     assert "private" not in p.read_text(encoding="utf-8")
+
+
+def test_hook_writes_project_tree_once(tmp_path):
+    _repo(tmp_path)
+    p = _doing_plan(tmp_path)
+    (tmp_path / "a.py").write_text("changed\n", encoding="utf-8")
+    plan_touch.record(_event(tmp_path / "a.py"), tmp_path, "t")
+    assert plan_touch.load(p)["tree"]["dirs"].get("") >= 1

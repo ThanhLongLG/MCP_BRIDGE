@@ -182,106 +182,114 @@ async def run_team(
                           elapsed_sec=out["elapsed_sec"])
         return out
 
-    # 1. Implementer làm theo plan.
-    impl = await call(IMPLEMENTER, IMPLEMENTER.header + task)
-    if impl is None:
+    async def body() -> dict:
+        """Các bước 1-4; tách ra để lỗi văng giữa chừng vẫn đóng lần chạy trên trang."""
+        # 1. Implementer làm theo plan.
+        impl = await call(IMPLEMENTER, IMPLEMENTER.header + task)
+        if impl is None:
+            return await finish()
+
+        # 2. Tester chỉ viết test; sửa file nguồn là dừng ngay.
+        if write_tests:
+            before = file_hashes(cwd, await changed_paths(cwd)) if git else {}
+            changed = ", ".join(before) or "(unknown)"
+            prompt = (
+                f"{TESTER.header}\n{task}\n## Files changed by the implementer\n{changed}\n\n"
+                f"## Implementer report\n{impl['codex_report']}\n"
+            )
+            if await call(TESTER, prompt) is None:
+                return await finish()
+            if git:
+                after_paths = await changed_paths(cwd)
+                after = file_hashes(cwd, after_paths)
+                touched = [p for p in set(before) | set(after) if before.get(p) != after.get(p)]
+                source = sorted(p for p in touched if not is_test_path(p))
+                if source:
+                    out["status"] = "tester_touched_source"
+                    out["tester_source_files"] = source
+                    return await finish()
+
+        # 3. Vòng lặp: kiểm tra -> review -> sửa.
+        last_fp, last_sig = None, None
+        for r in range(1, max_rounds + 1):
+            rnd: dict = {"round": r}
+            out["rounds"].append(rnd)
+            if git:
+                fp = await fingerprint(cwd)
+                if fp == last_fp:
+                    out["status"] = "stuck_no_changes"
+                    break
+                last_fp = fp
+
+            await show(f"r{r}-verify", "test", "running", cmd=quick_verify_cmd or verify_cmd)
+            v = await run_verify(quick_verify_cmd or verify_cmd, cwd, label=f"verify-r{r}")
+            rnd["verify"] = v
+            await show(f"r{r}-verify", "test", "warn" if v["timed_out"] else "ok" if v["passed"] else "fail",
+                       v["output_tail"], cmd=v["cmd"])
+            if v["timed_out"]:
+                out["status"] = "verify_timeout"
+                break
+
+            rv = None
+            if review and v["passed"]:
+                d = await git_diff(cwd, REVIEW_DIFF_CHARS) if git else {}
+                prompt = (
+                    f"{REVIEWER.header}\n{task}\n## Verification\n`{v['cmd']}` -> "
+                    f"{'PASSED' if v['passed'] else 'FAILED'}\n```\n{v['output_tail']}\n```\n"
+                )
+                if d.get("diff") is not None:
+                    prompt += f"\n## Diff (git diff HEAD)\n```diff\n{d['diff']}\n```\n"
+                    prompt += f"Untracked files: {', '.join(d['untracked_files']) or 'none'}\n"
+                res = await call(REVIEWER, prompt)
+                if res is None:
+                    break
+                rv = {"approved": reviewer_approved(res["codex_report"]), "report": res["codex_report"]}
+                verdict = {True: "APPROVE", False: "REQUEST_CHANGES", None: "không có VERDICT"}[rv["approved"]]
+                await show(f"r{r}-reviewer", "reviewer", {True: "ok", False: "fail", None: "warn"}[rv["approved"]],
+                           res["codex_report"], verdict=verdict)
+                # Báo cáo reviewer đã có trong `steps`; ở đây chỉ ghi kết luận để khỏi trả về hai lần.
+                rnd["review"] = {"approved": rv["approved"], "step": len(out["steps"]) - 1}
+
+            if v["passed"] and (rv is None or rv["approved"] is True):
+                out["status"] = "passed"
+                break
+            if r == max_rounds:
+                out["status"] = "max_rounds_reached"
+                break
+            sig = _failure_signature(v, rv)
+            if sig == last_sig:
+                out["status"] = "stuck_same_failure"
+                break
+            last_sig = sig
+
+            resume = out["sessions"].get("implementer")
+            if not resume:
+                out["status"] = "no_session_id"
+                break
+            feedback = "The planner ran checks on your work. Fix the problems below, change nothing else, "
+            feedback += "then reply with the same 4-section report.\n"
+            if not v["passed"]:
+                feedback += f"\n## Verification failed: `{v['cmd']}` (exit {v['exit_code']})\n```\n{v['output_tail']}\n```\n"
+            if rv and rv["approved"] is not True:
+                feedback += f"\n## Reviewer\n{rv['report']}\n"
+                if rv["approved"] is None:
+                    feedback += "(The reviewer gave no VERDICT line; address the issues it lists.)\n"
+            if await call(IMPLEMENTER, feedback, resume=resume) is None:
+                break
+
+        # 4. Đã đạt bằng lệnh nhanh -> chạy lệnh đầy đủ một lần ở cuối.
+        if out["status"] == "passed" and quick_verify_cmd and quick_verify_cmd != verify_cmd:
+            await show("final-verify", "test đầy đủ", "running", cmd=verify_cmd)
+            final = await run_verify(verify_cmd, cwd, label="verify-final")
+            out["final_verify"] = final
+            await show("final-verify", "test đầy đủ", "ok" if final["passed"] else "fail", final["output_tail"], cmd=verify_cmd)
+            if not final["passed"]:
+                out["status"] = "final_verify_failed"
+
         return await finish()
 
-    # 2. Tester chỉ viết test; sửa file nguồn là dừng ngay.
-    if write_tests:
-        before = file_hashes(cwd, await changed_paths(cwd)) if git else {}
-        changed = ", ".join(before) or "(unknown)"
-        prompt = (
-            f"{TESTER.header}\n{task}\n## Files changed by the implementer\n{changed}\n\n"
-            f"## Implementer report\n{impl['codex_report']}\n"
-        )
-        if await call(TESTER, prompt) is None:
-            return await finish()
-        if git:
-            after_paths = await changed_paths(cwd)
-            after = file_hashes(cwd, after_paths)
-            touched = [p for p in set(before) | set(after) if before.get(p) != after.get(p)]
-            source = sorted(p for p in touched if not is_test_path(p))
-            if source:
-                out["status"] = "tester_touched_source"
-                out["tester_source_files"] = source
-                return await finish()
-
-    # 3. Vòng lặp: kiểm tra -> review -> sửa.
-    last_fp, last_sig = None, None
-    for r in range(1, max_rounds + 1):
-        rnd: dict = {"round": r}
-        out["rounds"].append(rnd)
-        if git:
-            fp = await fingerprint(cwd)
-            if fp == last_fp:
-                out["status"] = "stuck_no_changes"
-                break
-            last_fp = fp
-
-        await show(f"r{r}-verify", "test", "running", cmd=quick_verify_cmd or verify_cmd)
-        v = await run_verify(quick_verify_cmd or verify_cmd, cwd, label=f"verify-r{r}")
-        rnd["verify"] = v
-        await show(f"r{r}-verify", "test", "warn" if v["timed_out"] else "ok" if v["passed"] else "fail",
-                   v["output_tail"], cmd=v["cmd"])
-        if v["timed_out"]:
-            out["status"] = "verify_timeout"
-            break
-
-        rv = None
-        if review and v["passed"]:
-            d = await git_diff(cwd, REVIEW_DIFF_CHARS) if git else {}
-            prompt = (
-                f"{REVIEWER.header}\n{task}\n## Verification\n`{v['cmd']}` -> "
-                f"{'PASSED' if v['passed'] else 'FAILED'}\n```\n{v['output_tail']}\n```\n"
-            )
-            if d.get("diff") is not None:
-                prompt += f"\n## Diff (git diff HEAD)\n```diff\n{d['diff']}\n```\n"
-                prompt += f"Untracked files: {', '.join(d['untracked_files']) or 'none'}\n"
-            res = await call(REVIEWER, prompt)
-            if res is None:
-                break
-            rv = {"approved": reviewer_approved(res["codex_report"]), "report": res["codex_report"]}
-            verdict = {True: "APPROVE", False: "REQUEST_CHANGES", None: "không có VERDICT"}[rv["approved"]]
-            await show(f"r{r}-reviewer", "reviewer", {True: "ok", False: "fail", None: "warn"}[rv["approved"]],
-                       res["codex_report"], verdict=verdict)
-            # Báo cáo reviewer đã có trong `steps`; ở đây chỉ ghi kết luận để khỏi trả về hai lần.
-            rnd["review"] = {"approved": rv["approved"], "step": len(out["steps"]) - 1}
-
-        if v["passed"] and (rv is None or rv["approved"] is True):
-            out["status"] = "passed"
-            break
-        if r == max_rounds:
-            out["status"] = "max_rounds_reached"
-            break
-        sig = _failure_signature(v, rv)
-        if sig == last_sig:
-            out["status"] = "stuck_same_failure"
-            break
-        last_sig = sig
-
-        resume = out["sessions"].get("implementer")
-        if not resume:
-            out["status"] = "no_session_id"
-            break
-        feedback = "The planner ran checks on your work. Fix the problems below, change nothing else, "
-        feedback += "then reply with the same 4-section report.\n"
-        if not v["passed"]:
-            feedback += f"\n## Verification failed: `{v['cmd']}` (exit {v['exit_code']})\n```\n{v['output_tail']}\n```\n"
-        if rv and rv["approved"] is not True:
-            feedback += f"\n## Reviewer\n{rv['report']}\n"
-            if rv["approved"] is None:
-                feedback += "(The reviewer gave no VERDICT line; address the issues it lists.)\n"
-        if await call(IMPLEMENTER, feedback, resume=resume) is None:
-            break
-
-    # 4. Đã đạt bằng lệnh nhanh -> chạy lệnh đầy đủ một lần ở cuối.
-    if out["status"] == "passed" and quick_verify_cmd and quick_verify_cmd != verify_cmd:
-        await show("final-verify", "test đầy đủ", "running", cmd=verify_cmd)
-        final = await run_verify(verify_cmd, cwd, label="verify-final")
-        out["final_verify"] = final
-        await show("final-verify", "test đầy đủ", "ok" if final["passed"] else "fail", final["output_tail"], cmd=verify_cmd)
-        if not final["passed"]:
-            out["status"] = "final_verify_failed"
-
-    return await finish()
+    try:
+        return await body()
+    except BaseException as e:
+        await viz.run_abort(view_root, run_id, e)
+        raise

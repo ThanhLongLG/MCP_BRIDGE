@@ -25,8 +25,6 @@
   .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; color: var(--muted); margin-bottom: 14px; }
   .legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; background: var(--c); }
   .layers { display: flex; flex-direction: column; align-items: center; gap: 0; }
-  .layer { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
-  .arrow { color: var(--muted); font-size: 12px; line-height: 18px; }
   .node { min-width: 110px; padding: 7px 12px; border-radius: 8px; text-align: center; border: 2px solid transparent;
           background: var(--idle); font-family: ui-monospace, Consolas, monospace; font-size: 13px; cursor: default; position: relative; }
   .node.todo   { background: color-mix(in srgb, var(--todo) 22%, var(--card));   border-color: var(--todo); }
@@ -67,6 +65,7 @@
   .del { color: #ef4444; font-family: ui-monospace, Consolas, monospace; }
   .tag { font-size: 11px; padding: 0 6px; border-radius: 4px; background: var(--idle); color: var(--muted); }
   .tag.codex { background: color-mix(in srgb, #a855f7 25%, var(--card)); color: var(--text); }
+  .tag.warn { background: color-mix(in srgb, var(--impact) 25%, var(--card)); color: var(--text); }
   .edit .at { margin-left: auto; color: var(--muted); font-size: 12px; }
   pre.diff { margin: 0; padding: 8px 0; overflow: auto; max-height: 480px; font: 12px/1.45 ui-monospace, Consolas, monospace;
              border-top: 1px solid var(--line); background: color-mix(in srgb, var(--bg) 60%, var(--card)); }
@@ -103,6 +102,19 @@
   .log li { display: grid; grid-template-columns: 70px 60px 1fr; gap: 8px; padding: 4px 0; border-bottom: 1px dashed var(--line); }
   .log .t { color: var(--muted); font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
   .log .f { font-family: ui-monospace, Consolas, monospace; }
+  /* Ô thư mục: viền theo trạng thái "nặng" nhất của file bên trong. */
+  .dirs { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+  .dir { border: 2px solid var(--line); border-radius: 10px; padding: 10px 12px; cursor: pointer; background: var(--card); }
+  .dir.todo { border-color: var(--todo); } .dir.doing { border-color: var(--doing); }
+  .dir.done { border-color: var(--done); } .dir.impact { border-color: var(--impact); border-style: dashed; }
+  .dir .dh { display: flex; justify-content: space-between; gap: 8px; font-family: ui-monospace, Consolas, monospace; }
+  .dir .cnt, .sub i { color: var(--muted); font-size: 12px; font-style: normal; }
+  .dir .files { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+  .dir .files .node { min-width: 0; padding: 3px 8px; font-size: 12px; text-align: left; }
+  .subs { display: flex; flex-wrap: wrap; gap: 4px; }
+  .sub { font-family: ui-monospace, Consolas, monospace; font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--idle); color: var(--muted); }
+  .sub.hot { color: var(--text); background: color-mix(in srgb, var(--todo) 20%, var(--card)); }
+  .dir .sub.more { display: none; } .dir.all .sub.more { display: inline; }
   .others { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; padding-top: 14px; border-top: 1px dashed var(--line); }
   /* Dải bước: mỗi bước một thẻ, nối nhau bằng đường kẻ đi qua vòng số. */
   ol.flow { margin: 0; padding: 4px 0 8px; list-style: none; display: grid;
@@ -167,17 +179,17 @@
   </section>
 
   <section class="card">
-    <h2>Module bị đụng tới</h2>
+    <h2>Thư mục bị đụng tới <span class="meta" id="treemeta"></span></h2>
     <div class="legend">
       <span style="--c:var(--todo)">Sẽ sửa</span>
       <span style="--c:var(--doing)">Đang sửa</span>
       <span style="--c:var(--done)">Đã xong</span>
       <span style="--c:var(--impact)">Bị ảnh hưởng</span>
       <span style="--c:var(--idle)">Không đụng</span>
-      <span style="--c:transparent">✎ = file đã sửa thật</span>
+      <span style="--c:transparent">✎ = file đã sửa thật · bấm ô để xem hết thư mục con</span>
     </div>
-    <div class="layers" id="graph"></div>
-    <div class="others" id="others"></div>
+    <div class="dirs" id="dirs"></div>
+    <div class="others" id="idle"></div>
   </section>
 
   <section class="card" id="logcard">
@@ -189,28 +201,56 @@
 <!-- Dữ liệu: file này nằm trong .codex-bridge/ (đã gitignore). Không có thì trang báo trống. -->
 <script src="../.codex-bridge/plan.js"></script>
 <script>
-// Các tầng module của codex_bridge, import từ dưới lên (xem CLAUDE.local.md).
-const LAYERS = [
-  ["server.py"],
-  ["app"],
-  ["tools", "prompts"],
-  ["parallel"],
-  ["team", "worktree"],
-  ["roles", "verify"],
-  ["codex", "agy"],
-  ["git", "workspace"],
-  ["process"],
-  ["config"],
-];
 const RANK = { impact: 1, done: 2, todo: 3, doing: 4 };
 const LABEL = { todo: "Chưa làm", doing: "Đang làm", done: "Xong" };
+const IDLE_MAX = 30;  // thư mục cấp 1 không bị đụng: hiện tối đa ngần này
 
-// "codex_bridge/team.py", "team.py", "team" -> "team"; còn lại giữ nguyên đường dẫn.
+// Đường dẫn chuẩn hoá: "a\\b.py", "./a/b.py" -> "a/b.py".
 function key(path) {
-  const p = String(path).replace(/\\/g, "/").replace(/^\.\//, "");
-  if (p === "server.py") return p;
-  const m = p.match(/^(?:codex_bridge\/)?([a-z_]+)(?:\.py)?$/);
-  return m ? m[1] : p;
+  return String(path).replace(/\\/g, "/").replace(/^\.\//, "");
+}
+const dirOf = p => p.split("/").slice(0, -1).join("/");
+const topOf = d => d.split("/")[0];
+
+// Ô theo thư mục cấp 1 của dự án (cây thật từ git ls-files trong plan.tree), tô theo file trong kế hoạch.
+function renderDirs(plan, state, stepsOf, touchedSet, fresh) {
+  const counts = Object.assign({}, (plan && plan.tree && plan.tree.dirs) || {});
+  Object.keys(state).forEach(f => { const d = dirOf(f); if (!(d in counts)) counts[d] = 0; });
+  const tops = new Map();
+  Object.entries(counts).forEach(([d, n]) => {
+    const t = topOf(d), g = tops.get(t) || { name: t, total: 0, subs: new Map(), files: [] };
+    g.total += n;
+    const sub = d.split("/")[1];
+    if (sub) g.subs.set(sub, (g.subs.get(sub) || 0) + n);
+    tops.set(t, g);
+  });
+  Object.keys(state).forEach(f => tops.get(topOf(dirOf(f))).files.push(f));
+
+  const rank = g => Math.max(0, ...g.files.map(f => RANK[state[f]] || (touchedSet.has(f) ? 0.5 : 0)));
+  const cls = f => [state[f] || "", touchedSet.has(f) ? "touched" : "", fresh.has(f) ? "fresh" : ""].join(" ");
+  const tip = f => (stepsOf[f] ? "Bước " + stepsOf[f].join(", ") : state[f] === "impact" ? "Bị ảnh hưởng"
+                   : touchedSet.has(f) ? "Sửa ngoài kế hoạch" : "");
+  const all = [...tops.values()];
+  const hot = all.filter(g => g.files.length).sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name));
+  const idle = all.filter(g => !g.files.length).sort((a, b) => a.name.localeCompare(b.name));
+
+  document.getElementById("dirs").innerHTML = hot.map(g => {
+    const top = Object.keys(RANK).find(s => RANK[s] === rank(g)) || "";
+    const hotSubs = new Set(g.files.map(f => dirOf(f).split("/")[1]).filter(Boolean));
+    const subs = [...g.subs].sort((a, b) => hotSubs.has(b[0]) - hotSubs.has(a[0]) || a[0].localeCompare(b[0]));
+    return `<div class="dir ${top}" data-k="dir:${esc(g.name)}">
+      <div class="dh"><b>${esc(g.name || "(gốc)")}/</b><span class="cnt">${g.total} file</span></div>
+      <div class="files">${g.files.sort().map(f => `<span class="node ${cls(f)}" title="${esc(tip(f))}">${esc(f.slice(g.name ? g.name.length + 1 : 0))}</span>`).join("")}</div>
+      ${subs.length ? `<div class="subs">${subs.map(([s, n], i) => `<span class="sub ${hotSubs.has(s) ? "hot" : ""} ${!hotSubs.has(s) && i >= 6 ? "more" : ""}">${esc(s)}/ <i>${n}</i></span>`).join("")}</div>` : ""}
+    </div>`;
+  }).join("");
+  const el = document.getElementById("idle");
+  el.style.display = idle.length ? "" : "none";
+  el.innerHTML = idle.slice(0, IDLE_MAX).map(g => `<span class="sub">${esc(g.name || "(gốc)")}/ <i>${g.total}</i></span>`).join("")
+    + (idle.length > IDLE_MAX ? `<span class="sub">+${idle.length - IDLE_MAX} thư mục khác</span>` : "");
+  document.querySelectorAll(".dir").forEach(d => d.onclick = () => d.classList.toggle("all"));
+  const t = plan && plan.tree;
+  document.getElementById("treemeta").textContent = t ? `· ${t.total} file theo git` : "· chỉ các file trong kế hoạch (chưa có cây thư mục)";
 }
 
 function esc(s) {
@@ -244,6 +284,8 @@ function editRow(group, e) {
       <span class="add">+${e.plus || 0}</span><span class="del">−${e.minus || 0}</span>
       ${e.new ? '<span class="tag">file mới</span>' : ""}${e.ignored ? '<span class="tag">gitignore</span>' : ""}
       <span class="tag ${e.by === "codex" ? "codex" : ""}">${by}${e.label ? " · " + esc(e.label) : ""}</span>
+      ${e.off_step ? '<span class="tag warn" title="File này không có trong danh sách files của bước">ngoài file của bước</span>' : ""}
+      ${e.stale_step ? `<span class="tag warn" title="${esc("Bước đang làm: " + e.stale_step)}">bước cũ chưa cập nhật</span>` : ""}
       ${e.why ? `<span>${esc(by === "Codex" ? "Codex ghi: " + e.why : e.why)}</span>` : ""}
       <span class="at">${esc(String(e.at || "").slice(11))}</span></summary>
     ${e.ignored ? '<div class="cut">File bị gitignore: không lưu nội dung diff.</div>'
@@ -267,7 +309,7 @@ function ago(s) {
 function runHtml(run, first) {
   const st = run.status || "running";
   const c = st === "running" ? "var(--doing)" : RUN_OK.has(st) ? "var(--done)" : "#ef4444";
-  const label = { running: "đang chạy", passed: "đạt", done: "xong" }[st] || st;
+  const label = { running: "đang chạy", passed: "đạt", done: "xong", failed: "thất bại", error: "lỗi" }[st] || st;
   const time = st === "running" ? `đã chạy ${ago(run.started)}` : run.elapsed_sec != null ? `${run.elapsed_sec}s` : "";
   // Nhóm sự kiện theo vòng (nhóm vai) hoặc thành một hàng "Các việc" (song song).
   const rows = new Map();
@@ -285,7 +327,8 @@ function runHtml(run, first) {
         <pre>${esc(e.detail || "(không có chi tiết)")}</pre></div>`).join("")}</div>`).join("");
   return `<details class="run" data-k="run:${esc(run.id)}" data-open="${first || st === "running" ? 1 : 0}">
     <summary><span class="tool">${esc(run.tool || "")}</span><span class="rt">${esc(run.title || "")}</span>
-      <span class="badge" style="--c:${c}">${esc(label)}</span>
+      <span class="badge" style="--c:${c}" title="${esc(run.error || "")}">${esc(label)}</span>
+      ${run.error ? `<span class="tool">${esc(run.error)}</span>` : ""}
       <span class="meta2">${esc(time)}${run.codex_calls != null ? ` · ${run.codex_calls} lượt Codex` : ""}</span></summary>
     ${body || '<div class="rnd"><div class="rl"></div><div>Chưa có sự kiện.</div></div>'}</details>`;
 }
@@ -310,22 +353,7 @@ function render(plan) {
   const fresh = new Set(((plan && plan.activity) || []).slice(0, 3).map(a => key(a.file)));
   touched.forEach(k => { if (!state[k]) state[k] = ""; });
 
-  const node = k => {
-    const st = state[k] || "", nums = stepsOf[k] || [];
-    const tip = nums.length ? "Bước " + nums.join(", ") : st === "impact" ? "Bị ảnh hưởng" : touchedSet.has(k) ? "Sửa ngoài kế hoạch" : "";
-    const cls = [st, touchedSet.has(k) ? "touched" : "", fresh.has(k) ? "fresh" : ""].join(" ");
-    return `<div class="node ${cls}" data-k="${esc(k)}" title="${esc(tip)}">${esc(k)}` +
-           (nums.length ? `<span class="n">${nums.length}</span>` : "") + `</div>`;
-  };
-
-  const known = new Set(LAYERS.flat());
-  document.getElementById("graph").innerHTML = LAYERS
-    .map(row => `<div class="layer">${row.map(node).join("")}</div>`)
-    .join('<div class="arrow">▲</div>');
-  const extra = Object.keys(state).filter(k => !known.has(k)).sort();
-  const others = document.getElementById("others");
-  others.style.display = extra.length ? "" : "none";
-  others.innerHTML = extra.map(node).join("");
+  renderDirs(plan, state, stepsOf, touchedSet, fresh);
 
   const done = steps.filter(s => s.status === "done").length;
   document.getElementById("bar").style.width = steps.length ? (100 * done / steps.length) + "%" : "0";
@@ -350,8 +378,11 @@ function render(plan) {
   // Bước đã xong thì nhóm mặc định đóng (chỉ hiện tổng), bước khác mở; người dùng bấm thì nhớ lựa chọn.
   const groups = steps.map((s, i) => ({ id: "g" + i, title: `Bước ${i + 1}: ${s.text || ""}`, why: s.note,
                                         edits: s.edits || [], open: s.status !== "done" }));
-  groups.push({ id: "gx", title: steps.length ? "Ngoài kế hoạch" : "Các file đã sửa", open: true,
-                why: steps.length ? "Sửa khi không có bước nào đang làm" : "", edits: (plan && plan.edits) || [] });
+  const loose = (plan && plan.edits) || [];
+  const stale = loose.find(e => e.stale_step);
+  groups.push({ id: "gx", title: steps.length ? "Ngoài kế hoạch" : "Các file đã sửa", open: true, edits: loose,
+                why: stale ? `Bước «${stale.stale_step}» vẫn "đang làm" từ trước commit mới nhất, nên chỗ sửa mới được để ở đây. Cập nhật kế hoạch để gắn đúng bước.`
+                   : steps.length ? "Sửa khi không có bước nào đang làm" : "" });
   const shown = groups.filter(g => g.edits.length);
   document.getElementById("editcard").style.display = shown.length ? "" : "none";
   document.getElementById("edits").innerHTML = shown.map(g => {

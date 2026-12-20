@@ -64,10 +64,10 @@ async def codex_run_plan(
     cwd = check_dir(working_dir)
     model_args(model, reasoning_effort)
     plan_path = save_log(cwd, "plan", plan)
-    before = await viz.snapshot(cwd) if sandbox == "workspace-write" else None
-    result = await codex_exec(PLAN_HEADER + plan, cwd, sandbox, model, _timeout(timeout_sec), effort=reasoning_effort)
-    if page := await viz.record(cwd, before, result["codex_report"], "run_plan"):
-        result["plan_view"] = page
+    result = await viz.run_codex(
+        cwd, "codex_run_plan", viz.title_of(plan), "run_plan", sandbox == "workspace-write",
+        lambda: codex_exec(PLAN_HEADER + plan, cwd, sandbox, model, _timeout(timeout_sec), effort=reasoning_effort),
+    )
     result["report_log"] = save_log(cwd, "report", result["codex_report"])
     result["codex_report"] = clip(result["codex_report"], REPORT_CHARS)
     result["plan_log"] = plan_path
@@ -95,12 +95,12 @@ async def codex_followup(
     check_session_id(session_id)
     model_args(model, reasoning_effort)
     save_log(cwd, "followup", message)
-    before = await viz.snapshot(cwd) if sandbox == "workspace-write" else None
-    result = await codex_exec(
-        message, cwd, sandbox, model, _timeout(timeout_sec), resume_session=session_id, effort=reasoning_effort
+    result = await viz.run_codex(
+        cwd, "codex_followup", viz.title_of(message), "followup", sandbox == "workspace-write",
+        lambda: codex_exec(
+            message, cwd, sandbox, model, _timeout(timeout_sec), resume_session=session_id, effort=reasoning_effort
+        ),
     )
-    if page := await viz.record(cwd, before, result["codex_report"], "followup"):
-        result["plan_view"] = page
     result["report_log"] = save_log(cwd, "report", result["codex_report"])
     result["codex_report"] = clip(result["codex_report"], REPORT_CHARS)
     result.update(await git_summary(cwd))
