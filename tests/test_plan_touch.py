@@ -65,3 +65,105 @@ def test_main_never_fails_on_bad_input(monkeypatch, tmp_path):
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
     monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"not json")))
     assert plan_touch.main() == 0
+
+
+# --- diff gắn vào bước (cần repo git thật) ---
+
+import subprocess
+
+
+def _repo(root: Path) -> None:
+    def git(*args):
+        subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
+
+    git("init", "-q")
+    git("config", "user.email", "t@example.com")
+    git("config", "user.name", "t")
+    git("config", "core.autocrlf", "false")
+    (root / "a.py").write_text("one\ntwo\n", encoding="utf-8")
+    git("add", "a.py")
+    git("commit", "-q", "-m", "init")
+
+
+def _doing_plan(root: Path) -> Path:
+    return _plan(root, {"steps": [
+        {"text": "xong rồi", "status": "done"},
+        {"text": "đang làm", "status": "doing"},
+    ]})
+
+
+def test_diff_of_tracked_file_goes_to_doing_step(tmp_path):
+    _repo(tmp_path)
+    p = _doing_plan(tmp_path)
+    (tmp_path / "a.py").write_text("one\nTWO\nthree\n", encoding="utf-8")
+    plan_touch.record(_event(tmp_path / "a.py"), tmp_path, "2026-01-01 10:00:00")
+
+    plan = plan_touch.load(p)
+    assert "edits" not in plan["steps"][0]
+    (e,) = plan["steps"][1]["edits"]
+    assert (e["file"], e["by"], e["plus"], e["minus"], e["new"]) == ("a.py", "claude", 2, 1, False)
+    assert "+TWO" in e["diff"] and "-two" in e["diff"]
+
+
+def test_untracked_file_is_all_added(tmp_path):
+    _repo(tmp_path)
+    p = _doing_plan(tmp_path)
+    (tmp_path / "new.py").write_text("x\ny\n", encoding="utf-8")
+    plan_touch.record(_event(tmp_path / "new.py", "Write"), tmp_path, "t")
+
+    (e,) = plan_touch.load(p)["steps"][1]["edits"]
+    assert (e["new"], e["plus"], e["minus"]) == (True, 2, 0)
+    assert "+x\n+y\n" in e["diff"]
+
+
+def test_same_file_keeps_latest_diff_only(tmp_path):
+    _repo(tmp_path)
+    p = _doing_plan(tmp_path)
+    for text in ("one\n", "one\ntwo\nlast\n"):
+        (tmp_path / "a.py").write_text(text, encoding="utf-8")
+        plan_touch.record(_event(tmp_path / "a.py"), tmp_path, "t")
+
+    (e,) = plan_touch.load(p)["steps"][1]["edits"]
+    assert (e["plus"], e["minus"]) == (1, 0)
+
+
+def test_edit_without_doing_step_is_unplanned(tmp_path):
+    _repo(tmp_path)
+    p = _plan(tmp_path, {"steps": [{"text": "x", "status": "todo"}]})
+    (tmp_path / "a.py").write_text("changed\n", encoding="utf-8")
+    plan_touch.record(_event(tmp_path / "a.py"), tmp_path, "t")
+
+    plan = plan_touch.load(p)
+    assert "edits" not in plan["steps"][0]
+    assert [e["file"] for e in plan["edits"]] == ["a.py"]
+
+
+def test_long_diff_is_truncated(tmp_path):
+    _repo(tmp_path)
+    p = _doing_plan(tmp_path)
+    (tmp_path / "a.py").write_text("\n".join(f"line {i} " + "y" * 80 for i in range(500)), encoding="utf-8")
+    plan_touch.record(_event(tmp_path / "a.py"), tmp_path, "t")
+
+    (e,) = plan_touch.load(p)["steps"][1]["edits"]
+    assert e["truncated"] and len(e["diff"]) == plan_touch.DIFF_MAX
+    assert e["plus"] == 500
+
+
+def test_outside_git_records_file_without_diff(tmp_path):
+    p = _doing_plan(tmp_path)
+    plan_touch.record(_event(tmp_path / "a.py"), tmp_path, "t")
+    plan = plan_touch.load(p)
+    assert plan["touched"] == ["a.py"]
+    assert "edits" not in plan["steps"][1]
+
+
+def test_ignored_file_is_recorded_without_content(tmp_path):
+    _repo(tmp_path)
+    (tmp_path / ".gitignore").write_text("secret.md\n", encoding="utf-8")
+    p = _doing_plan(tmp_path)
+    (tmp_path / "secret.md").write_text("private\n", encoding="utf-8")
+    plan_touch.record(_event(tmp_path / "secret.md"), tmp_path, "t")
+
+    (e,) = plan_touch.load(p)["steps"][1]["edits"]
+    assert e["ignored"] and e["diff"] == "" and not e["new"]
+    assert "private" not in p.read_text(encoding="utf-8")
