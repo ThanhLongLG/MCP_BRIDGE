@@ -13,12 +13,12 @@ from pydantic import BaseModel, Field
 
 from . import worktree as wt
 from .codex import codex_exec
-from .config import DEFAULT_TIMEOUT, MAX_PARALLEL, MAX_PARALLEL_TASKS, PLAN_HEADER, REPORT_CHARS
+from .config import DEFAULT_TIMEOUT, MAX_PARALLEL, MAX_PARALLEL_TASKS, PLAN_HEADER
 from .git import branch_files, changed_paths
 from .team import check_settings, run_team
 from .verify import parse_cmd
 from .roles import RoleSetting, pick_settings
-from .workspace import clip, save_log
+from .workspace import brief, save_log
 
 
 class ParallelTask(BaseModel):
@@ -96,7 +96,7 @@ async def run_parallel(
                     item.update(
                         status=res["status"],
                         codex_calls=res["codex_calls"],
-                        report=(res["steps"][-1]["report"] if res["steps"] else ""),
+                        report=(res["steps"][-1].get("report", "") if res["steps"] else ""),
                         rounds=len(res["rounds"]),
                     )
                 else:
@@ -106,11 +106,13 @@ async def run_parallel(
                         status="done" if res["exit_code"] == 0 else "codex_failed",
                         codex_calls=1,
                         session_id=res["session_id"],
-                        report=clip(res["codex_report"], REPORT_CHARS),
+                        report=res["codex_report"],
                         **({"errors": res["errors"]} if res["errors"] else {}),
                         **({"stderr_tail": res["stderr_tail"]} if res["stderr_tail"] else {}),
                     )
                 item["report_log"] = save_log(repo, f"parallel-{wt.slug(t.name)}-report", item.get("report", ""))
+                # Chỉ trả mục câu hỏi/lỗi; Claude xem kỹ bằng codex_review_branch, bản đầy đủ ở report_log.
+                item["brief"] = brief(item.pop("report", ""))
                 if commit:
                     sha = await wt.commit_all(path, f"chore(codex): {t.name}")
                     item["commit"] = sha
