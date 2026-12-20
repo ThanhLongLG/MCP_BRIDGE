@@ -15,6 +15,40 @@ from pathlib import Path
 
 TIMEOUT_CODE = -1
 TIMEOUT_MSG = "Hết thời gian chờ"
+# Tối đa số byte giữ trong RAM cho MỖI luồng stdout/stderr: lệnh in ra vô hạn không làm cạn RAM server.
+MAX_OUTPUT_BYTES = 16 * 1024 * 1024
+
+
+class _CappedBuffer:
+    """Giữ phần đầu và phần cuối của output, bỏ khúc giữa khi vượt `limit` byte.
+
+    Đầu: Codex in session id (`thread.started`) ở dòng đầu. Cuối: lỗi, kết quả test, sự kiện `result` của agy.
+    """
+
+    def __init__(self, limit: int | None = None):
+        self.limit = MAX_OUTPUT_BYTES if limit is None else limit
+        self.head = bytearray()
+        self.tail = bytearray()
+        self.dropped = 0
+
+    def extend(self, chunk: bytes) -> None:
+        room = self.limit // 2 - len(self.head)
+        if room > 0:
+            self.head.extend(chunk[:room])
+            chunk = chunk[room:]
+        self.tail.extend(chunk)
+        extra = len(self.tail) - (self.limit - self.limit // 2)
+        if extra > 0:
+            del self.tail[:extra]
+            self.dropped += extra
+
+    def text(self) -> str:
+        if not self.dropped:
+            return (self.head + self.tail).decode("utf-8", "replace")
+        mid = f"\n[... bỏ {self.dropped} byte output ở giữa ...]\n"
+        # Cắt tail ở đầu dòng để không để lại nửa dòng JSON.
+        tail = self.tail[self.tail.find(b"\n") + 1 :] if b"\n" in self.tail else self.tail
+        return self.head.decode("utf-8", "replace") + mid + tail.decode("utf-8", "replace")
 
 
 def timed_out(code: int, err: str) -> bool:
@@ -54,9 +88,9 @@ async def run(cmd: list[str], cwd: Path, stdin_text: str | None = None, timeout:
         stderr=asyncio.subprocess.PIPE,
         **_group_kwargs(),
     )
-    out_buf, err_buf = bytearray(), bytearray()
+    out_buf, err_buf = _CappedBuffer(), _CappedBuffer()
 
-    async def pump(stream: asyncio.StreamReader, buf: bytearray) -> None:
+    async def pump(stream: asyncio.StreamReader, buf: _CappedBuffer) -> None:
         while chunk := await stream.read(65536):
             buf.extend(chunk)
 
@@ -75,8 +109,8 @@ async def run(cmd: list[str], cwd: Path, stdin_text: str | None = None, timeout:
         await asyncio.gather(feed(), pump(proc.stdout, out_buf), pump(proc.stderr, err_buf))
         return await proc.wait()
 
-    def text(buf: bytearray) -> str:
-        return buf.decode("utf-8", "replace")
+    def text(buf: _CappedBuffer) -> str:
+        return buf.text()
 
     task = asyncio.ensure_future(main())
     try:
