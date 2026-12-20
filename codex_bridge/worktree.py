@@ -7,6 +7,7 @@ của dự án (jest, pytest...) không quét nhầm vào bản sao.
 from __future__ import annotations
 
 import re
+import tempfile
 import unicodedata
 from pathlib import Path
 
@@ -69,12 +70,15 @@ async def commit_all(wt: Path, message: str) -> str | None:
     if not paths:
         return None
     await _git(wt, "add", "-A", "--", *paths)
-    code, _, err = await _git(wt, "commit", "-q", "-m", message)
-    if code != 0 and any(s in err for s in ("user.email", "identity", "who you are")):
-        # Máy chưa cấu hình tên/email git: ký tên codex-bridge cho nhánh tạm này.
-        code, _, err = await _git(
-            wt, "-c", "user.name=codex-bridge", "-c", "user.email=codex-bridge@localhost", "commit", "-q", "-m", message
-        )
+    # KHÔNG chạy hook: với husky/pre-commit (core.hooksPath trỏ vào thư mục trong repo) Codex sửa được
+    # hook, và server chạy hook ngoài sandbox. --no-verify chưa đủ (post-commit, prepare-commit-msg
+    # vẫn chạy), nên trỏ hooksPath vào một thư mục rỗng.
+    with tempfile.TemporaryDirectory() as no_hooks:
+        commit = ["-c", f"core.hooksPath={no_hooks}", "commit", "--no-verify", "-q", "-m", message]
+        code, _, err = await _git(wt, *commit)
+        if code != 0 and any(s in err for s in ("user.email", "identity", "who you are")):
+            # Máy chưa cấu hình tên/email git: ký tên codex-bridge cho nhánh tạm này.
+            code, _, err = await _git(wt, "-c", "user.name=codex-bridge", "-c", "user.email=codex-bridge@localhost", *commit)
     if code != 0:
         raise RuntimeError(f"git commit thất bại: {err.strip()}")
     _, sha, _ = await _git(wt, "rev-parse", "HEAD")

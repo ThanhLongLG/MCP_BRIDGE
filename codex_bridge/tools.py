@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from typing import Literal
 
-from .codex import codex_exec, model_args
+from .codex import check_session_id, codex_exec, model_args
 from . import worktree as wt
 from .config import (
     DEFAULT_TIMEOUT,
     DIFF_CHARS,
     MAX_PARALLEL,
+    MAX_PARALLEL_TASKS,
     PLAN_HEADER,
     REPORT_CHARS,
     TEAM_MAX_CODEX_CALLS,
@@ -20,6 +21,21 @@ from .parallel import ParallelTask, run_parallel
 from .roles import RoleName, RoleSetting
 from .team import run_team
 from .workspace import check_dir, clip, list_logs, save_log
+
+# Kẹp tham số số học do Claude truyền vào: giá trị âm, 0 hay quá lớn không làm hỏng server.
+MAX_TIMEOUT = max(DEFAULT_TIMEOUT, 4 * 3600)
+
+
+def _clamp(value: int, lo: int, hi: int) -> int:
+    return max(lo, min(int(value), hi))
+
+
+def _timeout(value: int) -> int:
+    return _clamp(value, 10, MAX_TIMEOUT)
+
+
+def _chars(value: int) -> int:
+    return _clamp(value, 1000, 10 * DIFF_CHARS)
 
 
 async def codex_run_plan(
@@ -47,7 +63,7 @@ async def codex_run_plan(
     cwd = check_dir(working_dir)
     model_args(model, reasoning_effort)
     plan_path = save_log(cwd, "plan", plan)
-    result = await codex_exec(PLAN_HEADER + plan, cwd, sandbox, model, timeout_sec, effort=reasoning_effort)
+    result = await codex_exec(PLAN_HEADER + plan, cwd, sandbox, model, _timeout(timeout_sec), effort=reasoning_effort)
     result["report_log"] = save_log(cwd, "report", result["codex_report"])
     result["codex_report"] = clip(result["codex_report"], REPORT_CHARS)
     result["plan_log"] = plan_path
@@ -72,10 +88,11 @@ async def codex_followup(
     giữa chừng (có thể tăng effort khi Codex làm sai nhiều lần).
     """
     cwd = check_dir(working_dir)
-    save_log(cwd, "followup", message)
+    check_session_id(session_id)
     model_args(model, reasoning_effort)
+    save_log(cwd, "followup", message)
     result = await codex_exec(
-        message, cwd, sandbox, model, timeout_sec, resume_session=session_id, effort=reasoning_effort
+        message, cwd, sandbox, model, _timeout(timeout_sec), resume_session=session_id, effort=reasoning_effort
     )
     result["report_log"] = save_log(cwd, "report", result["codex_report"])
     result["codex_report"] = clip(result["codex_report"], REPORT_CHARS)
@@ -93,12 +110,12 @@ async def codex_review_changes(
     thay vì tăng `max_chars`, để đỡ tốn ngữ cảnh. Nội dung file mới chưa track không nằm trong diff:
     đọc trực tiếp nếu cần.
     """
-    return await git_diff(check_dir(working_dir), max_chars, paths=paths, overflow="stat")
+    return await git_diff(check_dir(working_dir), _chars(max_chars), paths=paths, overflow="stat")
 
 
 async def codex_history(working_dir: str, limit: int = 10) -> list[dict]:
     """Liệt kê các plan/báo cáo gần đây trong <working_dir>/.codex-bridge/ (mới nhất trước)."""
-    return list_logs(check_dir(working_dir), limit)
+    return list_logs(check_dir(working_dir), _clamp(limit, 1, 100))
 
 
 async def codex_run_team(
@@ -150,7 +167,7 @@ async def codex_run_team(
         max_rounds=max(1, max_rounds),
         max_codex_calls=max(1, max_codex_calls),
         model=model,
-        timeout_sec=timeout_sec,
+        timeout_sec=_timeout(timeout_sec),
         reasoning_effort=reasoning_effort,
         role_settings=role_settings,
     )
@@ -182,10 +199,10 @@ async def codex_run_parallel(
     return await run_parallel(
         cwd,
         tasks,
-        max_parallel=max_parallel,
+        max_parallel=_clamp(max_parallel, 1, MAX_PARALLEL_TASKS),
         commit=commit,
         model=model,
-        timeout_sec=timeout_sec,
+        timeout_sec=_timeout(timeout_sec),
         reasoning_effort=reasoning_effort,
         role_settings=role_settings,
     )
@@ -199,7 +216,7 @@ async def codex_review_branch(
     Như codex_review_changes: diff dài hơn `max_chars` thì chỉ trả `diff_stat`; xem tiếp bằng `paths`.
     """
     cwd = check_dir(working_dir)
-    return await branch_diff(await wt.repo_root(cwd), branch, max_chars, paths=paths, overflow="stat")
+    return await branch_diff(await wt.repo_root(cwd), branch, _chars(max_chars), paths=paths, overflow="stat")
 
 
 async def codex_worktree_cleanup(working_dir: str, names: list[str] | None = None, force: bool = False) -> dict:

@@ -33,6 +33,24 @@ def parse_jsonl(stdout: str) -> tuple[str | None, list[str]]:
     return session_id, errors
 
 
+# Giá trị đi thẳng vào argv của CLI: không được bắt đầu bằng '-' (nếu không sẽ thành một cờ,
+# ví dụ session_id="--dangerously-bypass-approvals-and-sandbox" sẽ tắt sandbox).
+_SESSION_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
+_MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}")
+
+
+def check_session_id(session_id: str) -> str:
+    if not _SESSION_RE.fullmatch(session_id or ""):
+        raise ValueError(f"session_id không hợp lệ: {session_id!r} (lấy đúng session_id mà tool trả về)")
+    return session_id
+
+
+def check_model(model: str) -> str:
+    if not _MODEL_RE.fullmatch(model):
+        raise ValueError(f"Tên model không hợp lệ: {model!r}")
+    return model
+
+
 def model_args(model: str | None, effort: str | None) -> list[str]:
     """Cờ chọn model / mức suy luận. Không có gì thì không truyền cờ nào: Codex dùng cấu hình
     mặc định của nó (model mới nhất, effort trong ~/.codex/config.toml hoặc mặc định của Codex)."""
@@ -40,7 +58,7 @@ def model_args(model: str | None, effort: str | None) -> list[str]:
     model = model or DEFAULT_MODEL
     effort = effort or DEFAULT_EFFORT
     if model:
-        args += ["-m", model]
+        args += ["-m", check_model(model)]
     if effort:
         if not re.fullmatch(r"[a-z]+", effort):
             raise ValueError(f"reasoning_effort không hợp lệ: {effort!r} (ví dụ: low, medium, high)")
@@ -64,7 +82,7 @@ async def codex_exec(
         if not await is_git_repo(cwd):
             cmd.append("--skip-git-repo-check")
         if resume_session:
-            cmd += ["resume", resume_session]
+            cmd += ["resume", check_session_id(resume_session)]
         cmd.append("-")  # đọc prompt từ stdin -> tránh giới hạn độ dài / lỗi dấu ngoặc trên Windows
 
         code, stdout, stderr = await run(cmd, cwd, stdin_text=prompt, timeout=timeout)

@@ -117,6 +117,8 @@ async def branch_diff(
     repo: Path, branch: str, max_chars: int, paths: list[str] | None = None, overflow: str = "truncate"
 ) -> dict:
     """Diff của nhánh so với điểm nó tách ra từ HEAD hiện tại (như một PR)."""
+    if not branch or branch.startswith("-"):  # tránh git hiểu tên nhánh thành một cờ
+        raise ValueError(f"Tên nhánh không hợp lệ: {branch!r}")
     code, base, err = await run(["git", "merge-base", "HEAD", branch], repo)
     if code != 0:
         raise ValueError(f"Không tìm thấy nhánh {branch} hoặc điểm chung với HEAD: {err.strip()}")

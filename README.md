@@ -166,6 +166,13 @@ Muốn thêm một vai mới: thêm một `Role` vào `roles.py`. Muốn thêm m
 - Sandbox mặc định là `workspace-write` (Codex chỉ sửa được trong thư mục dự án). Server **không** cho dùng `danger-full-access`.
 - Codex được dặn không commit/push. Bạn vẫn nên dùng git để dễ hoàn tác: `git checkout .`
 - Mỗi lần chạy Codex tốn hạn mức tài khoản OpenAI của bạn.
+- **Lệnh kiểm tra (`verify_cmd`) chạy ngoài sandbox, với quyền của bạn**, trên code mà Codex vừa viết (test, `conftest.py`, script...). `CODEX_VERIFY_ALLOW` chỉ chặn nhầm chương trình chứ không phải rào bảo mật: `python`, `node`, `npx` vốn chạy được code bất kỳ. Chỉ dùng `codex_run_team` / `codex_run_parallel` trên dự án bạn sẵn sàng chạy test.
+- Server coi Codex, agy và nội dung chúng trả về là không tin cậy:
+  - `session_id`, tên model, tên nhánh bắt đầu bằng `-` bị từ chối (không thể biến thành cờ của CLI, ví dụ cờ tắt sandbox).
+  - Commit lên nhánh `codex/*` **không chạy git hook** (kể cả husky/pre-commit), vì Codex sửa được hook nằm trong repo.
+  - `.codex-bridge/` là symlink/junction thì server từ chối ghi log; file log là symlink thì bị bỏ qua.
+  - Output của tiến trình con giữ tối đa 16 MB mỗi luồng (bỏ khúc giữa); `timeout_sec`, `max_chars`, `limit`, `max_parallel` bị kẹp trong khoảng hợp lý.
+- Nên đặt `CODEX_ALLOWED_ROOTS`: để trống thì server nhận mọi thư mục.
 
 ## Giấy phép
 
