@@ -102,12 +102,33 @@ def test_passes_first_round(repo, monkeypatch):
     assert ("reviewer", "read-only", None) in fake.calls
 
 
-def test_fixes_after_feedback_in_same_session(repo, monkeypatch):
+def test_failing_verify_skips_reviewer(repo, monkeypatch):
     fake = FakeCodex(
         repo,
         implementer=[write("tinh.py", WRONG), write("tinh.py", FIXED)],
         tester=[TEST_FILE],
-        reviewer=[verdict("CHANGES_REQUESTED"), verdict("APPROVE")],
+        reviewer=[verdict("APPROVE")],
+    )
+    out = run(fake, monkeypatch, repo)
+    assert out["status"] == "passed"
+    # Vòng 1 test fail: không gọi reviewer, implementer sửa luôn theo lỗi test.
+    assert [c[0] for c in fake.calls] == ["implementer", "tester", "implementer", "reviewer"]
+    assert out["codex_calls"] == 4 and "review" not in out["rounds"][0]
+    assert fake.calls[2] == ("implementer", "workspace-write", "implementer-session")
+    # Chỉ vòng cuối giữ output kiểm tra; vòng trước chỉ còn đường dẫn log.
+    assert "output_tail" not in out["rounds"][0]["verify"] and out["rounds"][0]["verify"]["log"]
+    assert "output_tail" in out["rounds"][1]["verify"]
+
+
+def test_fixes_after_reviewer_feedback_in_same_session(repo, monkeypatch):
+    fake = FakeCodex(
+        repo,
+        implementer=[
+            write("tinh.py", FIXED, report="## Done\n- ok\n## Problems / questions for the planner\n- none"),
+            write("tinh.py", FIXED + "# checked\n"),
+        ],
+        tester=[TEST_FILE],
+        reviewer=[lambda c: "## Issues\n- tinh.py:1 add a comment\nVERDICT: CHANGES_REQUESTED", verdict("APPROVE")],
     )
     out = run(fake, monkeypatch, repo)
     assert out["status"] == "passed"
@@ -117,9 +138,12 @@ def test_fixes_after_feedback_in_same_session(repo, monkeypatch):
     review = out["rounds"][0]["review"]
     assert "report" not in review and review["approved"] is False
     assert out["steps"][review["step"]]["role"] == "reviewer"
-    # Chỉ vòng cuối giữ output kiểm tra; vòng trước chỉ còn đường dẫn log.
-    assert "output_tail" not in out["rounds"][0]["verify"] and out["rounds"][0]["verify"]["log"]
-    assert "output_tail" in out["rounds"][1]["verify"]
+    # Chỉ bước cuối và lần review cuối giữ báo cáo; bước khác chỉ còn mục câu hỏi/lỗi.
+    roles = [s["role"] for s in out["steps"]]
+    assert roles == ["implementer", "tester", "reviewer", "implementer", "reviewer"]
+    assert [("report" in s, "brief" in s) for s in out["steps"]] == [(False, True)] * 4 + [(True, False)]
+    assert out["steps"][0]["brief"] == "- none"
+    assert "add a comment" in out["steps"][2]["brief"]
 
 
 def test_stops_when_implementer_changes_nothing(repo, monkeypatch):
