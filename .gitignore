@@ -3,3 +3,4 @@ __pycache__/
 *.pyc
 .codex-bridge/
 CLAUDE.local.md
+.claude/settings.local.json

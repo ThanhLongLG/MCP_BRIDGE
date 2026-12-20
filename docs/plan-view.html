@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kế hoạch sửa code</title>
+<style>
+  :root {
+    --bg: #f7f7f5; --card: #fff; --text: #1f2328; --muted: #6b7280; --line: #d6d6d2;
+    --todo: #3b82f6; --doing: #eab308; --done: #22c55e; --impact: #f97316; --idle: #e5e7eb;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #16181d; --card: #1f2229; --text: #e6e6e6; --muted: #9aa0aa; --line: #343842; --idle: #2b2f38; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.5 system-ui, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+  main { max-width: 1100px; margin: 0 auto; padding: 24px; }
+  header { display: flex; flex-wrap: wrap; gap: 12px; align-items: baseline; justify-content: space-between; }
+  h1 { font-size: 22px; margin: 0; }
+  h2 { font-size: 15px; margin: 0 0 12px; color: var(--muted); font-weight: 600; }
+  .meta { color: var(--muted); font-size: 13px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-top: 16px; }
+  .progress { height: 8px; background: var(--idle); border-radius: 4px; overflow: hidden; margin-top: 12px; }
+  .progress > div { height: 100%; background: var(--done); transition: width .3s; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; color: var(--muted); margin-bottom: 14px; }
+  .legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; background: var(--c); }
+  .layers { display: flex; flex-direction: column; align-items: center; gap: 0; }
+  .layer { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+  .arrow { color: var(--muted); font-size: 12px; line-height: 18px; }
+  .node { min-width: 110px; padding: 7px 12px; border-radius: 8px; text-align: center; border: 2px solid transparent;
+          background: var(--idle); font-family: ui-monospace, Consolas, monospace; font-size: 13px; cursor: default; position: relative; }
+  .node.todo   { background: color-mix(in srgb, var(--todo) 22%, var(--card));   border-color: var(--todo); }
+  .node.doing  { background: color-mix(in srgb, var(--doing) 28%, var(--card));  border-color: var(--doing); }
+  .node.done   { background: color-mix(in srgb, var(--done) 22%, var(--card));   border-color: var(--done); }
+  .node.impact { background: color-mix(in srgb, var(--impact) 15%, var(--card)); border-color: var(--impact); border-style: dashed; }
+  .node .n { position: absolute; top: -8px; right: -8px; background: var(--text); color: var(--card); border-radius: 9px;
+             font-size: 11px; min-width: 18px; height: 18px; line-height: 18px; padding: 0 4px; }
+  .node.hl { outline: 3px solid var(--text); outline-offset: 2px; }
+  /* File thật sự đã bị sửa (hook ghi vào "touched"). */
+  .node.touched::after, .chip.touched::after { content: "✎"; margin-left: 5px; color: var(--done); font-weight: 700; }
+  .node.fresh { box-shadow: 0 0 0 4px color-mix(in srgb, var(--done) 45%, transparent); }
+  .chip.touched { background: color-mix(in srgb, var(--done) 25%, var(--card)); }
+  .log { margin: 0; padding: 0; list-style: none; font-size: 13px; max-height: 260px; overflow: auto; }
+  .log li { display: grid; grid-template-columns: 70px 60px 1fr; gap: 8px; padding: 4px 0; border-bottom: 1px dashed var(--line); }
+  .log .t { color: var(--muted); font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+  .log .f { font-family: ui-monospace, Consolas, monospace; }
+  .others { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; padding-top: 14px; border-top: 1px dashed var(--line); }
+  /* Dải bước: mỗi bước một thẻ, nối nhau bằng đường kẻ đi qua vòng số. */
+  ol.flow { margin: 0; padding: 4px 0 8px; list-style: none; display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; }
+  li.step { position: relative; display: flex; flex-direction: column; align-items: center; cursor: pointer; --c: var(--todo); }
+  li.step.doing { --c: var(--doing); }
+  li.step.done  { --c: var(--done); }
+  li.step::before { content: ""; position: absolute; top: 17px; left: calc(-50% - 7px); right: 50%; height: 3px; background: var(--line); z-index: 0; }
+  li.step.done::before, li.step.doing::before { background: var(--done); }
+  li.step:first-child::before { display: none; }
+  .dot { position: relative; z-index: 1; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center;
+         font-weight: 700; background: var(--card); border: 3px solid var(--c); color: var(--c); }
+  li.step.done .dot { background: var(--done); color: #fff; }
+  li.step.doing .dot { background: var(--doing); color: #1f2328; animation: pulse 1.6s infinite; }
+  @keyframes pulse { 0%,100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--doing) 60%, transparent); }
+                     50% { box-shadow: 0 0 0 8px transparent; } }
+  .box { margin-top: 10px; width: 100%; flex: 1; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line);
+         border-top: 4px solid var(--c); background: color-mix(in srgb, var(--c) 7%, var(--card)); transition: transform .15s; }
+  li.step:hover .box { transform: translateY(-2px); border-color: var(--c); }
+  .box .st { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--c); font-weight: 700; }
+  .box .text { font-weight: 600; margin: 2px 0 6px; }
+  li.step.done .box .text { color: var(--muted); }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .chip { font-family: ui-monospace, Consolas, monospace; font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--idle); }
+  .box .note { color: var(--muted); font-size: 12px; margin-top: 6px; }
+  .empty { color: var(--muted); }
+  .tools { display: flex; gap: 12px; align-items: center; font-size: 13px; color: var(--muted); }
+  code { font-family: ui-monospace, Consolas, monospace; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1 id="title">Kế hoạch sửa code</h1>
+      <div class="meta" id="meta"></div>
+    </div>
+    <div class="tools">
+      <label><input type="checkbox" id="auto"> Tự làm mới (5s)</label>
+      <label>Mở file khác <input type="file" id="pick" accept=".js,.json"></label>
+    </div>
+  </header>
+  <div class="progress"><div id="bar" style="width:0"></div></div>
+
+  <section class="card">
+    <h2>Các bước</h2>
+    <ol class="flow" id="steps"></ol>
+  </section>
+
+  <section class="card">
+    <h2>Module bị đụng tới</h2>
+    <div class="legend">
+      <span style="--c:var(--todo)">Sẽ sửa</span>
+      <span style="--c:var(--doing)">Đang sửa</span>
+      <span style="--c:var(--done)">Đã xong</span>
+      <span style="--c:var(--impact)">Bị ảnh hưởng</span>
+      <span style="--c:var(--idle)">Không đụng</span>
+      <span style="--c:transparent">✎ = file đã sửa thật</span>
+    </div>
+    <div class="layers" id="graph"></div>
+    <div class="others" id="others"></div>
+  </section>
+
+  <section class="card" id="logcard">
+    <h2>Vừa sửa (tự ghi bởi hook)</h2>
+    <ul class="log" id="log"></ul>
+  </section>
+</main>
+
+<!-- Dữ liệu: file này nằm trong .codex-bridge/ (đã gitignore). Không có thì trang báo trống. -->
+<script src="../.codex-bridge/plan.js"></script>
+<script>
+// Các tầng module của codex_bridge, import từ dưới lên (xem CLAUDE.local.md).
+const LAYERS = [
+  ["server.py"],
+  ["app"],
+  ["tools", "prompts"],
+  ["parallel"],
+  ["team", "worktree"],
+  ["roles", "verify"],
+  ["codex", "agy"],
+  ["git", "workspace"],
+  ["process"],
+  ["config"],
+];
+const RANK = { impact: 1, done: 2, todo: 3, doing: 4 };
+const LABEL = { todo: "Chưa làm", doing: "Đang làm", done: "Xong" };
+
+// "codex_bridge/team.py", "team.py", "team" -> "team"; còn lại giữ nguyên đường dẫn.
+function key(path) {
+  const p = String(path).replace(/\\/g, "/").replace(/^\.\//, "");
+  if (p === "server.py") return p;
+  const m = p.match(/^(?:codex_bridge\/)?([a-z_]+)(?:\.py)?$/);
+  return m ? m[1] : p;
+}
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function render(plan) {
+  const steps = Array.isArray(plan && plan.steps) ? plan.steps : [];
+  document.getElementById("title").textContent = (plan && plan.title) || "Chưa có kế hoạch";
+  document.title = (plan && plan.title) || "Kế hoạch sửa code";
+
+  // Trạng thái từng file = trạng thái "nặng" nhất trong các bước đụng tới nó.
+  const state = {}, stepsOf = {};
+  steps.forEach((s, i) => (s.files || []).forEach(f => {
+    const k = key(f), st = RANK[s.status] ? s.status : "todo";
+    if (!state[k] || RANK[st] > RANK[state[k]]) state[k] = st;
+    (stepsOf[k] = stepsOf[k] || []).push(i + 1);
+  }));
+  ((plan && plan.impact) || []).forEach(f => { const k = key(f); if (!state[k]) state[k] = "impact"; });
+
+  // File đã sửa thật: hiện cả khi không nằm trong kế hoạch. "fresh" = 3 lần sửa gần nhất.
+  const touched = ((plan && plan.touched) || []).map(key);
+  const touchedSet = new Set(touched);
+  const fresh = new Set(((plan && plan.activity) || []).slice(0, 3).map(a => key(a.file)));
+  touched.forEach(k => { if (!state[k]) state[k] = ""; });
+
+  const node = k => {
+    const st = state[k] || "", nums = stepsOf[k] || [];
+    const tip = nums.length ? "Bước " + nums.join(", ") : st === "impact" ? "Bị ảnh hưởng" : touchedSet.has(k) ? "Sửa ngoài kế hoạch" : "";
+    const cls = [st, touchedSet.has(k) ? "touched" : "", fresh.has(k) ? "fresh" : ""].join(" ");
+    return `<div class="node ${cls}" data-k="${esc(k)}" title="${esc(tip)}">${esc(k)}` +
+           (nums.length ? `<span class="n">${nums.length}</span>` : "") + `</div>`;
+  };
+
+  const known = new Set(LAYERS.flat());
+  document.getElementById("graph").innerHTML = LAYERS
+    .map(row => `<div class="layer">${row.map(node).join("")}</div>`)
+    .join('<div class="arrow">▲</div>');
+  const extra = Object.keys(state).filter(k => !known.has(k)).sort();
+  const others = document.getElementById("others");
+  others.style.display = extra.length ? "" : "none";
+  others.innerHTML = extra.map(node).join("");
+
+  const done = steps.filter(s => s.status === "done").length;
+  document.getElementById("bar").style.width = steps.length ? (100 * done / steps.length) + "%" : "0";
+  const meta = [`${done}/${steps.length} bước xong`];
+  if (plan && plan.updated) meta.push("cập nhật " + plan.updated);
+  document.getElementById("meta").textContent = meta.join(" · ");
+
+  document.getElementById("steps").innerHTML = steps.length ? steps.map((s, i) => {
+    const st = RANK[s.status] > 1 ? s.status : "todo";
+    const files = (s.files || []).map(key);
+    return `<li class="step ${st}" data-files="${esc(files.join(" "))}">
+      <div class="dot">${st === "done" ? "✓" : i + 1}</div>
+      <div class="box"><div class="st">${LABEL[st]}</div>
+      <div class="text">${esc(s.text || "")}</div>
+      ${files.length ? `<div class="chips">${(s.files || []).map(f => `<span class="chip${touchedSet.has(key(f)) ? " touched" : ""}">${esc(f)}</span>`).join("")}</div>` : ""}
+      ${s.note ? `<div class="note">${esc(s.note)}</div>` : ""}</div></li>`;
+  }).join("") : `<li class="empty">Chưa có <code>.codex-bridge/plan.js</code>. Hãy nhờ Claude tạo, hoặc chọn file ở góc trên.</li>`;
+
+  const activity = (plan && plan.activity) || [];
+  document.getElementById("logcard").style.display = activity.length ? "" : "none";
+  document.getElementById("log").innerHTML = activity.map(a =>
+    `<li><span class="t">${esc(String(a.at || "").slice(11))}</span><span class="t">${esc(a.tool || "")}</span>` +
+    `<span class="f">${esc(a.file || "")}</span></li>`).join("");
+
+  // Rê chuột vào một bước: viền đậm các module của bước đó.
+  document.querySelectorAll("li.step").forEach(li => {
+    const ks = li.dataset.files.split(" ").filter(Boolean);
+    const set = on => ks.forEach(k => document.querySelectorAll(`.node[data-k="${CSS.escape(k)}"]`)
+      .forEach(n => n.classList.toggle("hl", on)));
+    li.onmouseenter = () => set(true);
+    li.onmouseleave = () => set(false);
+  });
+}
+
+// Chọn file tay: nhận cả plan.json lẫn plan.js dạng "window.PLAN = {...}".
+document.getElementById("pick").onchange = e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  f.text().then(t => {
+    try {
+      const json = t.trim().replace(/^window\.PLAN\s*=\s*/, "").replace(/;\s*$/, "");
+      render(JSON.parse(json));
+      auto.checked = false; localStorage.removeItem("planAuto"); clearInterval(timer);
+    } catch (err) { alert("Không đọc được file: " + err.message); }
+  });
+};
+
+const auto = document.getElementById("auto");
+let timer;
+auto.checked = localStorage.getItem("planAuto") === "1";
+const arm = () => { clearInterval(timer); if (auto.checked) timer = setInterval(() => location.reload(), 5000); };
+auto.onchange = () => { localStorage.setItem("planAuto", auto.checked ? "1" : "0"); arm(); };
+arm();
+
+render(window.PLAN);
+</script>
+</body>
+</html>
