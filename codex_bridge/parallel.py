@@ -13,11 +13,12 @@ from pydantic import BaseModel, Field
 
 from . import worktree as wt
 from .codex import codex_exec
-from .config import DEFAULT_TIMEOUT, MAX_PARALLEL, MAX_PARALLEL_TASKS, PLAN_HEADER
+from .config import DEFAULT_TIMEOUT, LOG_DIR_NAME, MAX_PARALLEL, MAX_PARALLEL_TASKS, PLAN_HEADER
 from .git import branch_files, changed_paths
 from .team import check_settings, run_team
 from .verify import parse_cmd
 from .roles import RoleSetting, pick_settings
+from . import viz
 from .workspace import brief, save_log
 
 
@@ -92,6 +93,7 @@ async def run_parallel(
                         timeout_sec=timeout_sec,
                         reasoning_effort=reasoning_effort,
                         role_settings=role_settings,
+                        plan_root=repo,
                     )
                     item.update(
                         status=res["status"],
@@ -101,7 +103,10 @@ async def run_parallel(
                     )
                 else:
                     m, e = pick_settings("implementer", role_settings, model, reasoning_effort)
+                    before = await viz.snapshot(path)
                     res = await codex_exec(PLAN_HEADER + t.plan, path, "workspace-write", m, timeout_sec, effort=e)
+                    # Ghi trước khi commit: sau commit diff so với HEAD sẽ rỗng.
+                    await viz.record(path, before, res["codex_report"], f"việc {t.name}", plan_root=repo)
                     item.update(
                         status="done" if res["exit_code"] == 0 else "codex_failed",
                         codex_calls=1,
@@ -134,9 +139,11 @@ async def run_parallel(
     if overlap:
         warnings.append("Nhiều việc cùng sửa một file: merge các nhánh này có thể bị xung đột.")
 
+    page = repo / LOG_DIR_NAME / viz.PAGE_FILE
     return {
         "repo": str(repo),
         "base": base,
+        **({"plan_view": str(page)} if page.is_file() else {}),
         "max_parallel": max(1, max_parallel),
         "codex_calls": sum(r.get("codex_calls", 0) for r in results),
         "elapsed_sec": round(time.monotonic() - t0),

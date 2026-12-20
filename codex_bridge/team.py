@@ -30,6 +30,7 @@ from .roles import (
     reviewer_approved,
 )
 from .verify import parse_cmd, run_verify
+from . import viz
 from .workspace import brief, clip, save_log
 
 REVIEW_DIFF_CHARS = 20000
@@ -74,7 +75,9 @@ async def run_team(
     timeout_sec: int = DEFAULT_TIMEOUT,
     reasoning_effort: str | None = None,
     role_settings: dict[str, RoleSetting] | None = None,
+    plan_root: Path | None = None,
 ) -> dict:
+    """`plan_root`: dự án có trang plan-view để ghi file Codex sửa (mặc định `cwd`; worktree thì là repo chính)."""
     # Kiểm tra lệnh và mức suy luận trước khi tốn lượt Codex nào.
     check_settings(model, reasoning_effort, role_settings)
     parse_cmd(verify_cmd)
@@ -133,7 +136,13 @@ async def run_team(
             # agy lỗi (chưa cài, hết hạn mức...): vòng này dùng Codex với cài đặt chung.
             out["steps"][-1]["fallback"] = "agy lỗi, chuyển sang Codex"
             m, e = pick_settings(role.name, None, model, reasoning_effort)
+        writes = role.sandbox == "workspace-write"
+        before = await viz.snapshot(cwd) if writes else None
         res = await codex_exec(prompt, cwd, role.sandbox, m, timeout_sec, resume_session=resume, effort=e)
+        if writes:
+            label = f"{role.name} · vòng {len(out['rounds'])}" if out["rounds"] else role.name
+            if page := await viz.record(cwd, before, res["codex_report"], label, plan_root):
+                out["plan_view"] = page
         out["codex_calls"] += 1
         if res.get("session_id"):
             out["sessions"].setdefault(role.name, res["session_id"])

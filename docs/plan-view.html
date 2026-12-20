@@ -44,7 +44,15 @@
   /* Chỗ đã sửa: nhóm theo bước, mỗi file một dòng, bấm mở diff. */
   .group { margin-bottom: 18px; }
   .group:last-child { margin-bottom: 0; }
-  .group h3 { font-size: 14px; margin: 0 0 2px; }
+  .edithead { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+  .edithead button { font: inherit; font-size: 12px; padding: 2px 10px; border-radius: 6px; cursor: pointer;
+                     border: 1px solid var(--line); background: var(--card); color: var(--text); }
+  details.group > summary { cursor: pointer; list-style: none; display: flex; gap: 10px; align-items: baseline; padding: 4px 0; }
+  details.group > summary::-webkit-details-marker { display: none; }
+  details.group > summary::before { content: "▸"; color: var(--muted); }
+  details.group[open] > summary::before { content: "▾"; }
+  details.group > summary .sum { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .group h3 { font-size: 14px; margin: 0; display: inline; }
   .group .why { color: var(--muted); font-size: 13px; margin-bottom: 8px; }
   .group.flash { animation: flash 1.2s; border-radius: 8px; }
   @keyframes flash { 0% { background: color-mix(in srgb, var(--doing) 30%, transparent); } 100% { background: transparent; } }
@@ -58,6 +66,7 @@
   .add { color: var(--done); font-family: ui-monospace, Consolas, monospace; }
   .del { color: #ef4444; font-family: ui-monospace, Consolas, monospace; }
   .tag { font-size: 11px; padding: 0 6px; border-radius: 4px; background: var(--idle); color: var(--muted); }
+  .tag.codex { background: color-mix(in srgb, #a855f7 25%, var(--card)); color: var(--text); }
   .edit .at { margin-left: auto; color: var(--muted); font-size: 12px; }
   pre.diff { margin: 0; padding: 8px 0; overflow: auto; max-height: 480px; font: 12px/1.45 ui-monospace, Consolas, monospace;
              border-top: 1px solid var(--line); background: color-mix(in srgb, var(--bg) 60%, var(--card)); }
@@ -74,7 +83,8 @@
   .others { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; padding-top: 14px; border-top: 1px dashed var(--line); }
   /* Dải bước: mỗi bước một thẻ, nối nhau bằng đường kẻ đi qua vòng số. */
   ol.flow { margin: 0; padding: 4px 0 8px; list-style: none; display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; }
+            grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px;
+            overflow: hidden; /* đường nối đầu hàng thứ 2 trở đi không thò ra ngoài khung */ }
   li.step { position: relative; display: flex; flex-direction: column; align-items: center; cursor: pointer; --c: var(--todo); }
   li.step.doing { --c: var(--doing); }
   li.step.done  { --c: var(--done); }
@@ -121,7 +131,10 @@
   </section>
 
   <section class="card" id="editcard">
-    <h2>Chỗ đã sửa (bấm vào file để xem diff so với HEAD)</h2>
+    <div class="edithead">
+      <h2>Chỗ đã sửa (bấm vào file để xem diff so với HEAD)</h2>
+      <span><button id="openall">Mở hết</button> <button id="closeall">Đóng hết</button></span>
+    </div>
     <div id="edits"></div>
   </section>
 
@@ -178,6 +191,13 @@ function esc(s) {
 
 // File nào đang mở diff thì giữ mở sau khi trang tự làm mới.
 const openSet = new Set(JSON.parse(localStorage.getItem("planOpen") || "[]"));
+const groupState = JSON.parse(localStorage.getItem("planGroups") || "{}");
+const setGroups = open => document.querySelectorAll("details.group").forEach(d => { d.open = open; });
+document.getElementById("openall").onclick = () => setGroups(true);
+document.getElementById("closeall").onclick = () => {
+  setGroups(false);
+  document.querySelectorAll("details.edit").forEach(d => { d.open = false; });
+};
 
 function diffHtml(diff) {
   return String(diff || "").split("\n").map(ln => {
@@ -194,10 +214,12 @@ function editRow(group, e) {
   return `<details class="edit" data-k="${esc(group + ":" + e.file)}">
     <summary><span class="f">${esc(e.file)}</span>
       <span class="add">+${e.plus || 0}</span><span class="del">−${e.minus || 0}</span>
-      ${e.new ? '<span class="tag">file mới</span>' : ""}${e.ignored ? '<span class="tag">gitignore</span>' : ""}<span class="tag">${by}</span>
+      ${e.new ? '<span class="tag">file mới</span>' : ""}${e.ignored ? '<span class="tag">gitignore</span>' : ""}
+      <span class="tag ${e.by === "codex" ? "codex" : ""}">${by}${e.label ? " · " + esc(e.label) : ""}</span>
       ${e.why ? `<span>${esc(by === "Codex" ? "Codex ghi: " + e.why : e.why)}</span>` : ""}
       <span class="at">${esc(String(e.at || "").slice(11))}</span></summary>
     ${e.ignored ? '<div class="cut">File bị gitignore: không lưu nội dung diff.</div>'
+      : e.dropped ? '<div class="cut">Diff cũ đã bỏ để plan.js gọn (quá 1 MB). Xem bằng git diff hoặc git log.</div>'
       : empty ? '<div class="cut">Không còn khác HEAD (đã hoàn tác hoặc đã commit).</div>'
             : `<pre class="diff">${diffHtml(e.diff)}</pre>`}
     ${e.truncated ? '<div class="cut">Diff dài, chỉ hiện phần đầu. Xem đủ bằng git diff.</div>' : ""}
@@ -257,16 +279,30 @@ function render(plan) {
       ${files.length ? `<div class="chips">${(s.files || []).map(f => `<span class="chip${touchedSet.has(key(f)) ? " touched" : ""}">${esc(f)}</span>`).join("")}</div>` : ""}
       ${s.note ? `<div class="note">${esc(s.note)}</div>` : ""}
       ${(s.edits || []).length ? `<div class="edited">✎ ${s.edits.length} file đã sửa ↓</div>` : ""}</div></li>`;
-  }).join("") : `<li class="empty">Chưa có <code>.codex-bridge/plan.js</code>. Hãy nhờ Claude tạo, hoặc chọn file ở góc trên.</li>`;
+  }).join("") : plan ? `<li class="empty">Chưa có bước nào: Codex đã chạy nhưng Claude chưa ghi kế hoạch. Xem các file đã sửa bên dưới.</li>`
+    : `<li class="empty">Chưa có <code>.codex-bridge/plan.js</code>. Hãy nhờ Claude tạo, hoặc chọn file ở góc trên.</li>`;
 
   // Chỗ đã sửa: mỗi bước có edits thành một nhóm, mục đích = tên bước + ghi chú.
-  const groups = steps.map((s, i) => ({ id: "g" + i, title: `Bước ${i + 1}: ${s.text || ""}`, why: s.note, edits: s.edits || [] }));
-  groups.push({ id: "gx", title: "Ngoài kế hoạch", why: "Sửa khi không có bước nào đang làm", edits: (plan && plan.edits) || [] });
+  // Bước đã xong thì nhóm mặc định đóng (chỉ hiện tổng), bước khác mở; người dùng bấm thì nhớ lựa chọn.
+  const groups = steps.map((s, i) => ({ id: "g" + i, title: `Bước ${i + 1}: ${s.text || ""}`, why: s.note,
+                                        edits: s.edits || [], open: s.status !== "done" }));
+  groups.push({ id: "gx", title: steps.length ? "Ngoài kế hoạch" : "Các file đã sửa", open: true,
+                why: steps.length ? "Sửa khi không có bước nào đang làm" : "", edits: (plan && plan.edits) || [] });
   const shown = groups.filter(g => g.edits.length);
   document.getElementById("editcard").style.display = shown.length ? "" : "none";
-  document.getElementById("edits").innerHTML = shown.map(g => `<div class="group" id="${g.id}">
-      <h3>${esc(g.title)}</h3>${g.why ? `<div class="why">Mục đích: ${esc(g.why)}</div>` : ""}
-      ${g.edits.map(e => editRow(g.id, e)).join("")}</div>`).join("");
+  document.getElementById("edits").innerHTML = shown.map(g => {
+    const plus = g.edits.reduce((n, e) => n + (e.plus || 0), 0), minus = g.edits.reduce((n, e) => n + (e.minus || 0), 0);
+    return `<details class="group" id="${g.id}" data-k="grp:${esc(g.title)}" data-open="${g.open ? 1 : 0}">
+      <summary><h3>${esc(g.title)}</h3><span class="sum">${g.edits.length} file ·
+        <span class="add">+${plus}</span> <span class="del">−${minus}</span></span></summary>
+      ${g.why ? `<div class="why">Mục đích: ${esc(g.why)}</div>` : ""}
+      ${g.edits.map(e => editRow(g.id, e)).join("")}</details>`;
+  }).join("");
+  document.querySelectorAll("details.group").forEach(d => {
+    const k = d.dataset.k;
+    d.open = k in groupState ? groupState[k] : d.dataset.open === "1";
+    d.ontoggle = () => { groupState[k] = d.open; localStorage.setItem("planGroups", JSON.stringify(groupState)); };
+  });
   document.querySelectorAll("details.edit").forEach(d => {
     d.open = openSet.has(d.dataset.k);
     d.ontoggle = () => { d.open ? openSet.add(d.dataset.k) : openSet.delete(d.dataset.k);
@@ -275,6 +311,7 @@ function render(plan) {
   document.querySelectorAll("li.step").forEach((li, i) => li.onclick = () => {
     const g = document.getElementById("g" + i);
     if (!g) return;
+    g.open = true;
     g.scrollIntoView({ behavior: "smooth", block: "start" });
     g.classList.remove("flash"); void g.offsetWidth; g.classList.add("flash");
   });

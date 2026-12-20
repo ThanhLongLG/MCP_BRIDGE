@@ -20,6 +20,7 @@ from pathlib import Path
 PREFIX = "window.PLAN = "
 ACTIVITY_MAX = 30
 DIFF_MAX = 8000  # ký tự diff giữ lại cho mỗi file, để plan.js không phình to
+SIZE_MAX = 1_000_000  # ký tự cả plan.js
 GIT_TIMEOUT = 5
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
@@ -31,10 +32,55 @@ def load(path: Path) -> dict:
     return json.loads(text.rstrip(";").strip())
 
 
+def _edits(plan: dict) -> list[dict]:
+    found = list(plan.get("edits", []))
+    for s in plan.get("steps", []) if isinstance(plan.get("steps"), list) else []:
+        if isinstance(s, dict):
+            found += s.get("edits", [])
+    return [e for e in found if isinstance(e, dict)]
+
+
+def dump(plan: dict) -> str:
+    """Như codex_bridge.viz._dump: quá SIZE_MAX thì bỏ nội dung diff từ lần sửa cũ nhất."""
+    text = PREFIX + json.dumps(plan, ensure_ascii=False, indent=2) + ";\n"
+    if len(text) <= SIZE_MAX:
+        return text
+    extra = len(text) - SIZE_MAX
+    for e in sorted(_edits(plan), key=lambda e: str(e.get("at", ""))):
+        if extra <= 0:
+            break
+        if e.get("diff"):
+            extra -= len(json.dumps(e["diff"], ensure_ascii=False))
+            e.update(diff="", dropped=True, truncated=False)
+    return PREFIX + json.dumps(plan, ensure_ascii=False, indent=2) + ";\n"
+
+
 def save(path: Path, plan: dict) -> None:
     tmp = path.with_suffix(".js.tmp")
-    tmp.write_text(PREFIX + json.dumps(plan, ensure_ascii=False, indent=2) + ";\n", encoding="utf-8")
+    tmp.write_text(dump(plan), encoding="utf-8")
     os.replace(tmp, path)
+
+
+def archive_if_stale(root: Path, plan_path: Path) -> bool:
+    """Như codex_bridge.viz._archive_if_stale. Trả True nếu đã chuyển kế hoạch cũ đi."""
+    try:
+        code, out = _git(root, "log", "-1", "--format=%ct")
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if code != 0 or not out.strip().isdigit():
+        return False
+    mtime = plan_path.stat().st_mtime
+    if mtime >= float(out.strip()):
+        return False
+    steps = load(plan_path).get("steps") or []
+    if any(isinstance(s, dict) and s.get("status") == "doing" for s in steps):
+        return False
+    stem = f"{datetime.fromtimestamp(mtime):%Y%m%d-%H%M%S}-plan"
+    dest, i = plan_path.with_name(f"{stem}.js"), 1
+    while dest.exists():
+        dest, i = plan_path.with_name(f"{stem}-{i}.js"), i + 1
+    os.replace(plan_path, dest)
+    return True
 
 
 def relative(file_path: str, root: Path) -> str | None:
@@ -108,6 +154,8 @@ def record(event: dict, root: Path, now: str) -> bool:
     rel = relative(str(target), root) if target else None
     if not rel:
         return False
+    if archive_if_stale(root, plan_path):
+        return False  # việc trước đã xong; chờ Claude viết kế hoạch mới
 
     plan = load(plan_path)
     touched = [f for f in plan.get("touched", []) if f != rel]

@@ -20,6 +20,7 @@ from .git import branch_diff, git_diff, git_summary
 from .parallel import ParallelTask, run_parallel
 from .roles import RoleName, RoleSetting
 from .team import run_team
+from . import viz
 from .workspace import check_dir, clip, list_logs, save_log
 
 # Kẹp tham số số học do Claude truyền vào: giá trị âm, 0 hay quá lớn không làm hỏng server.
@@ -63,7 +64,10 @@ async def codex_run_plan(
     cwd = check_dir(working_dir)
     model_args(model, reasoning_effort)
     plan_path = save_log(cwd, "plan", plan)
+    before = await viz.snapshot(cwd) if sandbox == "workspace-write" else None
     result = await codex_exec(PLAN_HEADER + plan, cwd, sandbox, model, _timeout(timeout_sec), effort=reasoning_effort)
+    if page := await viz.record(cwd, before, result["codex_report"], "run_plan"):
+        result["plan_view"] = page
     result["report_log"] = save_log(cwd, "report", result["codex_report"])
     result["codex_report"] = clip(result["codex_report"], REPORT_CHARS)
     result["plan_log"] = plan_path
@@ -91,9 +95,12 @@ async def codex_followup(
     check_session_id(session_id)
     model_args(model, reasoning_effort)
     save_log(cwd, "followup", message)
+    before = await viz.snapshot(cwd) if sandbox == "workspace-write" else None
     result = await codex_exec(
         message, cwd, sandbox, model, _timeout(timeout_sec), resume_session=session_id, effort=reasoning_effort
     )
+    if page := await viz.record(cwd, before, result["codex_report"], "followup"):
+        result["plan_view"] = page
     result["report_log"] = save_log(cwd, "report", result["codex_report"])
     result["codex_report"] = clip(result["codex_report"], REPORT_CHARS)
     result.update(await git_summary(cwd))

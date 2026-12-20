@@ -157,6 +157,42 @@ def test_outside_git_records_file_without_diff(tmp_path):
     assert "edits" not in plan["steps"][1]
 
 
+def test_finished_old_plan_is_archived_and_not_written(tmp_path):
+    import os
+    import time
+
+    _repo(tmp_path)
+    p = _plan(tmp_path, {"title": "cũ", "steps": [{"text": "s", "status": "done"}]})
+    past = time.time() - 3600
+    os.utime(p, (past, past))
+    (tmp_path / "a.py").write_text("changed\n", encoding="utf-8")
+
+    assert not plan_touch.record(_event(tmp_path / "a.py"), tmp_path, "t")
+    assert not p.exists()
+    (archived,) = (tmp_path / ".codex-bridge").glob("*-plan.js")
+    assert archived.name[:8].isdigit() and plan_touch.load(archived)["title"] == "cũ"
+
+
+def test_old_plan_with_doing_step_keeps_recording(tmp_path):
+    import os
+    import time
+
+    _repo(tmp_path)
+    p = _doing_plan(tmp_path)
+    past = time.time() - 3600
+    os.utime(p, (past, past))
+    (tmp_path / "a.py").write_text("changed\n", encoding="utf-8")
+    assert plan_touch.record(_event(tmp_path / "a.py"), tmp_path, "t")
+    assert plan_touch.load(p)["steps"][1]["edits"][0]["file"] == "a.py"
+
+
+def test_oversized_plan_drops_oldest_diffs(monkeypatch):
+    monkeypatch.setattr(plan_touch, "SIZE_MAX", 6000)
+    plan = {"edits": [{"file": f"f{i}.py", "at": f"2026-01-0{i + 1}", "diff": "+" + "x" * 2000} for i in range(4)]}
+    assert len(plan_touch.dump(plan)) <= 6000
+    assert plan["edits"][0]["dropped"] and plan["edits"][3]["diff"]
+
+
 def test_ignored_file_is_recorded_without_content(tmp_path):
     _repo(tmp_path)
     (tmp_path / ".gitignore").write_text("secret.md\n", encoding="utf-8")
