@@ -185,7 +185,9 @@ Muốn khác thì nói với Claude, ví dụ "dùng effort high" hoặc "dùng 
 
 Khi Codex làm sai nhiều lần, tăng effort trong `codex_followup` thường giúp được.
 
-### Gemini làm reviewer (tuỳ chọn)
+### Gemini (tuỳ chọn): reviewer hoặc implementer
+
+#### Gemini làm reviewer
 
 Một model khác thường bắt được lỗi khác. Nếu máy có [Antigravity CLI](https://antigravity.google) (`agy`, đã đăng nhập), nói với Claude "cho Gemini review", tương đương:
 
@@ -194,9 +196,27 @@ Một model khác thường bắt được lỗi khác. Nếu máy có [Antigrav
 ```
 
 - Bridge **không bao giờ tự chọn** Gemini: chỉ khi bạn yêu cầu (hoặc `CLAUDE.md` của dự án dặn).
-- Chỉ dùng được cho **vai reviewer**, luôn chạy chỉ đọc (`--mode=plan --sandbox`).
+- Reviewer bằng agy luôn chạy chỉ đọc (`--mode=plan --sandbox`). Vai tester không dùng được agy (tester cần chạy test).
 - Không lấy `model`/`reasoning_effort` chung của Codex; xem tên model bằng `agy models`, hoặc đặt mặc định qua `AGY_MODEL`.
 - agy lỗi hoặc hết hạn mức thì lượt đó tự chuyển sang Codex (bước đó có ghi `fallback`).
+
+#### Gemini làm implementer, ví dụ dựng giao diện
+
+Nói với Claude "cho Gemini làm giao diện", tương đương:
+
+```json
+"role_settings": {"implementer": {"engine": "agy"}}
+```
+
+- Cũng **chỉ khi bạn yêu cầu**; Claude không tự chọn.
+- agy chạy `--mode=accept-edits --sandbox`: tự sửa file trong dự án nhưng **không chạy được lệnh** (build, test, dev server). Server vẫn chạy `verify_cmd`, tester và reviewer vẫn là Codex (trừ khi bạn cũng chọn Gemini cho reviewer).
+- Ghi file **ngoài** dự án bị agy chặn: lượt đó dừng, báo lỗi `cần quyền "write_file"`, rồi chuyển sang Codex.
+- **agy không xoá, không đổi tên được file** (không có shell, không có công cụ xoá). agy được dặn trước nên không thử, mà ghi file cần xoá vào mục câu hỏi của báo cáo; Claude đọc rồi tự xoá (hoặc giao Codex), bạn vẫn thấy trong diff.
+- Vòng sửa nối tiếp phiên agy (`--conversation`). agy lỗi thì implementer chuyển hẳn sang Codex, mở phiên mới với đủ goal và plan.
+- File agy sửa hiện trên plan view với nhãn `(agy)`. Trong `steps`, bước của agy có `"engine": "agy"`.
+- Viết plan rõ ai tạo file gì và test viết bằng gì. Ví dụ "chỉ sửa index.html; tester viết `test_*.py` bằng unittest, kiểm tra bằng `python check_ui.py`". Ghi "không tạo file khác" khiến tester không dám viết test; không nói dạng test thì tester có thể viết test chạy trong trình duyệt mà `verify_cmd` không chạy được.
+
+Đã kiểm tra thật với agy 1.6.1 và Codex CLI 0.179.0 trên repo nháp (dựng trang to-do bằng HTML/JS).
 
 ---
 
@@ -310,7 +330,7 @@ Tất cả đều tuỳ chọn. Đặt bằng `-e TÊN=giá_trị` khi `claude m
 | `CODEX_MAX_PARALLEL` | 2 | Số Codex chạy cùng lúc trong `codex_run_parallel` |
 | `CODEX_LOG_KEEP` | 50 | Số log mới nhất giữ nguyên; cũ hơn được nén |
 | `CODEX_LOG_MAX_MB` | 50 | Tổng dung lượng file nén; vượt thì xoá file nén cũ nhất (luôn giữ file mới nhất) |
-| `AGY_BIN` / `AGY_MODEL` | tìm trong PATH / (theo agy) | Lệnh `agy` và model mặc định khi reviewer chạy bằng Gemini |
+| `AGY_BIN` / `AGY_MODEL` | tìm trong PATH / (theo agy) | Lệnh `agy` và model mặc định khi một vai chạy bằng Gemini |
 
 **Hết giờ hoặc bạn bấm Esc** thì Codex bị dừng hẳn, kể cả tiến trình con (`codex.cmd` → `node`). Phần đã làm vẫn còn; nếu có `session_id` thì nhờ Claude `codex_followup` để làm tiếp.
 
@@ -340,7 +360,7 @@ Tất cả đều tuỳ chọn. Đặt bằng `-e TÊN=giá_trị` khi `claude m
 | "… không nằm trong CODEX_VERIFY_ALLOW" | Dùng chương trình có trong danh sách, hoặc thêm vào `CODEX_VERIFY_ALLOW` |
 | Kết quả có `warning` "Không đọc được session_id" | Codex CLI có thể đã đổi định dạng output; `codex_followup` không dùng được cho lần đó, giao lại bằng `codex_run_plan` và báo lỗi cho repo |
 | `timed_out: true` | Việc quá dài: chia plan nhỏ hơn, hoặc tăng `timeout_sec` / `CODEX_TIMEOUT_SEC`; nếu có `session_id` thì followup để làm tiếp |
-| Gemini không trả lời, bước reviewer có `fallback` | agy chưa cài, chưa đăng nhập hoặc hết hạn mức; lượt đó đã tự dùng Codex. Kiểm tra bằng `agy --version` |
+| Gemini không trả lời, bước reviewer hoặc implementer có `fallback` | agy chưa cài, chưa đăng nhập hoặc hết hạn mức; lượt đó đã tự dùng Codex. Kiểm tra bằng `agy --version` |
 | "Repo chưa có commit nào" khi chạy song song | Commit một lần trước khi dùng `codex_run_parallel` |
 | "Đã có thư mục …" / "Nhánh codex/… đã tồn tại" | Gọi `codex_worktree_cleanup`, merge/xoá nhánh cũ, hoặc đổi tên việc |
 | "… là symlink hoặc trỏ ra ngoài dự án" | Xoá `<dự án>/.codex-bridge` (là symlink/junction) rồi chạy lại |
@@ -359,7 +379,7 @@ codex_bridge/
   workspace.py            kiểm tra thư mục; ghi/đọc/nén log trong .codex-bridge/; clip, brief
   git.py                  git status / diff (chỉ đọc), dấu vân tay thay đổi
   codex.py                gọi `codex exec`, đọc JSONL   ← phần duy nhất phụ thuộc Codex CLI
-  agy.py                  gọi Antigravity CLI (Gemini) chỉ đọc, cho vai reviewer
+  agy.py                  gọi Antigravity CLI (Gemini): reviewer chỉ đọc, implementer sửa file
   roles.py                các vai: lời dặn + sandbox; cài đặt theo vai
   verify.py               chạy lệnh kiểm tra (allowlist, không qua shell)
   team.py                 vòng lặp nhiều vai và các rào chắn

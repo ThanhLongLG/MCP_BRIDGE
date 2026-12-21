@@ -59,12 +59,16 @@ def test_agy_does_not_inherit_codex_model():
 
 
 class FakeAgy:
-    def __init__(self, *results):
-        self.results, self.prompts = list(results), []
+    """Mỗi kết quả là dict, hoặc hàm (cwd) -> dict để giả agy sửa file."""
 
-    async def __call__(self, prompt, cwd, model, timeout, effort=None):
+    def __init__(self, *results):
+        self.results, self.prompts, self.calls = list(results), [], []
+
+    async def __call__(self, prompt, cwd, model, timeout, effort=None, writes=False, resume=None):
         self.prompts.append(prompt)
-        return self.results.pop(0)
+        self.calls.append((writes, resume))
+        res = self.results.pop(0)
+        return res(cwd) if callable(res) else res
 
 
 def _ok(report):
@@ -106,8 +110,91 @@ def test_agy_failure_falls_back_to_codex(repo, monkeypatch):
     assert agy_step["fallback"] and out["rounds"][0]["review"]["approved"] is True
 
 
-def test_agy_only_allowed_for_reviewer(repo, monkeypatch):
+def test_agy_not_allowed_for_tester(repo, monkeypatch):
     fake = FakeCodex(repo, implementer=[], tester=[], reviewer=[])
     with pytest.raises(ValueError, match="agy"):
-        _run(fake, FakeAgy(), monkeypatch, repo, role_settings={"implementer": RoleSetting(engine="agy")})
+        _run(fake, FakeAgy(), monkeypatch, repo, role_settings={"tester": RoleSetting(engine="agy")})
     assert fake.calls == []
+
+
+def test_agy_exec_implementer_edits_and_resumes(tmp_path, monkeypatch):
+    seen = {}
+
+    async def fake_run(cmd, cwd, stdin_text=None, timeout=60):
+        seen["cmd"], seen["stdin"] = cmd, stdin_text
+        return 0, _result(response="## Done\n- ok"), ""
+
+    monkeypatch.setattr(agy, "run", fake_run)
+    monkeypatch.setattr(agy, "AGY_MODEL", None)
+    asyncio.run(agy.agy_exec("build the page", tmp_path, None, 60, writes=True, resume="conv-1"))
+    cmd = seen["cmd"]
+    assert "--mode=accept-edits" in cmd and "--mode=plan" not in cmd and "--sandbox" in cmd
+    assert "--conversation=conv-1" in cmd and cmd[-1] == "-p="
+    assert not any("dangerously" in c for c in cmd)
+    assert json.loads(seen["stdin"])["message"]["content"] == agy.NO_COMMANDS_EDIT + "build the page"
+
+
+def test_agy_exec_names_denied_permission(tmp_path, monkeypatch):
+    # stderr thật của agy 1.6.1 khi định ghi file ngoài dự án ở chế độ accept-edits.
+    err = ('jetski: no output produced — a tool required the "write_file" permission that headless mode cannot '
+           "prompt for, so it was auto-denied.")
+
+    async def fake_run(cmd, cwd, stdin_text=None, timeout=60):
+        return 0, _result(response=""), err
+
+    monkeypatch.setattr(agy, "run", fake_run)
+    res = asyncio.run(agy.agy_exec("x", tmp_path, None, 60, writes=True))
+    assert res["exit_code"] != 0 and any('"write_file"' in e for e in res["errors"])
+
+
+def test_edit_header_reports_deletions_in_plan_header_section():
+    # agy không xoá được file: phải báo trong đúng mục câu hỏi của báo cáo để Claude tự xoá.
+    from codex_bridge.config import PLAN_HEADER
+    section = "## Problems / questions for the planner"
+    assert section in PLAN_HEADER and section in agy.NO_COMMANDS_EDIT
+    assert "cannot delete" in agy.NO_COMMANDS_EDIT
+
+
+def test_agy_exec_rejects_bad_conversation_id(tmp_path):
+    with pytest.raises(ValueError):
+        asyncio.run(agy.agy_exec("x", tmp_path, None, 60, writes=True, resume="--dangerously-skip-permissions"))
+
+
+def _agy_writes(text):
+    def act(cwd):
+        (cwd / "tinh.py").write_text(text)
+        return _ok("## Done\n- ok")
+    return act
+
+
+def test_implementer_runs_on_agy_and_resumes(repo, monkeypatch):
+    from tests.test_team import WRONG
+    fake = FakeCodex(repo, implementer=[], tester=[TEST_FILE], reviewer=[verdict("APPROVE")])
+    gem = FakeAgy(_agy_writes(WRONG), _agy_writes(FIXED))
+    out = _run(fake, gem, monkeypatch, repo, role_settings={"implementer": RoleSetting(engine="agy")})
+    assert out["status"] == "passed"
+    assert [c[0] for c in fake.calls] == ["tester", "reviewer"]  # Codex không làm implementer
+    assert gem.calls == [(True, None), (True, "conv")]  # lượt sửa nối phiên agy
+    assert gem.prompts[1].startswith("The planner ran checks")
+    assert out["agy_calls"] == 2 and out["sessions"]["implementer"] == "conv"
+    assert (repo / "tinh.py").read_text() == FIXED
+
+
+def test_implementer_agy_failure_mid_run_switches_to_fresh_codex(repo, monkeypatch):
+    from tests.test_team import WRONG
+    fake = FakeCodex(repo, implementer=[write("tinh.py", FIXED)], tester=[TEST_FILE], reviewer=[verdict("APPROVE")])
+    fail = {"exit_code": 1, "session_id": None, "codex_report": "", "errors": ["quota"], "stderr_tail": "x"}
+    gem = FakeAgy(_agy_writes(WRONG), fail)
+    prompts = []
+
+    async def spy(prompt, *a, **kw):
+        prompts.append(prompt)
+        return await fake(prompt, *a, **kw)
+
+    out = _run(spy, gem, monkeypatch, repo, role_settings={"implementer": RoleSetting(engine="agy")})
+    assert "## Goal\nfix cong" in prompts[1] and "The planner ran checks" in prompts[1]
+    assert out["status"] == "passed"
+    # Codex không nối được phiên agy: implementer chạy phiên mới (resume=None).
+    assert fake.calls[1] == ("implementer", "workspace-write", None)
+    assert out["sessions"]["implementer"] == "implementer-session"
+    assert any(s.get("fallback") for s in out["steps"] if s.get("engine") == "agy")

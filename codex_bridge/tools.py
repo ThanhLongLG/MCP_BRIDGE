@@ -164,6 +164,9 @@ async def codex_run_team(
     `role_settings` chọn riêng cho từng vai, ví dụ
     {"reviewer": {"reasoning_effort": "low"}, "implementer": {"reasoning_effort": "high"}};
     vai không ghi thì dùng `model` / `reasoning_effort` chung.
+    `engine: "agy"` (Gemini) cho reviewer hoặc implementer: KHÔNG BAO GIỜ tự chọn, chỉ đặt khi người dùng
+    yêu cầu rõ (ví dụ "cho Gemini làm giao diện"). Implementer bằng agy chỉ sửa file trong dự án: không chạy
+    được lệnh, không xoá được file; agy lỗi thì vai đó chuyển sang Codex. Xem `engine` trong `steps`.
     """
     cwd = check_dir(working_dir)
     return await run_team(
