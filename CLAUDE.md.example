@@ -15,6 +15,7 @@ Với việc sửa/viết code từ 2 file trở lên, Claude đóng vai **ngư�
 5. Sai hoặc Codex có câu hỏi → `codex_followup` (tối đa 2 lần), sau đó hỏi người dùng.
    Việc có lệnh kiểm tra rõ ràng (test, build) và muốn tự lặp tới khi đạt: dùng `codex_run_team` với `verify_cmd`, rồi vẫn tự xem `rounds` và diff trước khi báo.
    Nhiều việc độc lập (không sửa chung file): `codex_run_parallel`, rồi `codex_review_branch` từng nhánh; hỏi người dùng trước khi merge, xong thì `codex_worktree_cleanup`.
+   Gemini (`agy`) CHỈ khi người dùng yêu cầu rõ, qua `role_settings`: "cho Gemini review" → `{"reviewer": {"engine": "agy"}}`; "cho Gemini làm giao diện" → `{"implementer": {"engine": "agy"}}` (agy chỉ sửa file, không chạy được lệnh: lệnh kiểm tra và test vẫn do server và Codex làm). Không bao giờ tự chọn.
 6. Tóm tắt cho người dùng bằng ngôn ngữ họ đang dùng: đã làm gì, file nào đổi, còn gì cần làm.
 
 ### Plan view (cho người dùng tự xem tiến độ)

@@ -16,7 +16,8 @@ RoleName = Literal["implementer", "tester", "reviewer"]
 
 
 Engine = Literal["codex", "agy"]
-AGY_ROLES = {"reviewer"}  # agy chạy chỉ đọc, nên chỉ hợp với vai không sửa file
+# reviewer: agy chỉ đọc. implementer: agy sửa file. tester không dùng agy (cần chạy test).
+AGY_ROLES = {"reviewer", "implementer"}
 
 
 class RoleSetting(BaseModel):
@@ -24,7 +25,8 @@ class RoleSetting(BaseModel):
 
     engine: Engine = Field(
         "codex",
-        description='"agy" = Gemini qua Antigravity CLI, chỉ cho vai reviewer; lỗi thì tự quay về Codex.',
+        description='"agy" = Gemini qua Antigravity CLI, cho vai reviewer hoặc implementer. '
+        "CHỈ đặt khi người dùng yêu cầu rõ; lỗi thì tự quay về Codex.",
     )
     model: str | None = Field(None, description="Tên model cho vai này (model Codex, hoặc model agy nếu engine=agy).")
     reasoning_effort: str | None = Field(None, description="Mức suy luận cho vai này, ví dụ low | medium | high.")

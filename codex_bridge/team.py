@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 from .agy import agy_args, agy_exec
-from .codex import codex_exec, model_args
+from .codex import check_session_id, codex_exec, model_args
 from .config import DEFAULT_TIMEOUT, REPORT_CHARS, TEAM_MAX_CODEX_CALLS, TEAM_MAX_ROUNDS, TEAM_MAX_SEC
 from .git import changed_paths, file_hashes, fingerprint, git_diff, git_summary, is_git_repo
 from .roles import (
@@ -44,6 +44,15 @@ def _failure_signature(verify: dict, review: dict | None) -> str:
     return hashlib.sha1(text.encode("utf-8")).hexdigest()
 
 
+def _valid_session(session_id: str | None) -> bool:
+    """conversation_id của agy sẽ vào argv ở vòng sau: không hợp lệ thì coi như không có phiên."""
+    try:
+        check_session_id(session_id or "")
+        return True
+    except ValueError:
+        return False
+
+
 def check_settings(model: str | None, effort: str | None, role_settings: dict | None) -> None:
     """Báo lỗi sớm nếu mức suy luận không hợp lệ, thay vì giữa vòng lặp."""
     unknown = set(role_settings or {}) - {"implementer", "tester", "reviewer"}
@@ -53,7 +62,7 @@ def check_settings(model: str | None, effort: str | None, role_settings: dict | 
         settings = pick_settings(name, role_settings, model, effort)
         if pick_engine(name, role_settings) == "agy":
             if name not in AGY_ROLES:
-                raise ValueError(f'engine="agy" chỉ dùng được cho vai {sorted(AGY_ROLES)} (agy chạy chỉ đọc), không cho {name}.')
+                raise ValueError(f'engine="agy" chỉ dùng được cho vai {sorted(AGY_ROLES)}, không cho {name} (tester cần chạy test).')
             agy_args(*settings)
         # Vẫn kiểm tra cài đặt Codex chung: agy lỗi thì vai đó quay về Codex.
         model_args(*pick_settings(name, None, model, effort))
@@ -125,6 +134,8 @@ async def run_team(
             }
         )
 
+    agy_off: set[str] = set()  # vai đã lỗi khi chạy agy: các lượt sau dùng Codex
+
     async def call(role: Role, prompt: str, resume: str | None = None) -> dict | None:
         """Gọi Codex cho một vai. Trả None (và đặt status) nếu hết ngân sách hoặc Codex lỗi."""
         reason = budget_reason()
@@ -133,25 +144,34 @@ async def run_team(
             return None
         m, e = pick_settings(role.name, role_settings, model, reasoning_effort)
         key = f"r{len(out['rounds'])}-{role.name}"
-        if pick_engine(role.name, role_settings) == "agy":
+        writes = role.sandbox == "workspace-write"
+        label = f"{role.name} · vòng {len(out['rounds'])}" if out["rounds"] else role.name
+        if pick_engine(role.name, role_settings) == "agy" and role.name not in agy_off:
+            before = await viz.snapshot(cwd) if writes else None
             await show(key, f"{role.name} (agy)", "running")
-            res = await agy_exec(prompt, cwd, m, timeout_sec, effort=e)
+            res = await agy_exec(prompt, cwd, m, timeout_sec, effort=e, writes=writes, resume=resume)
             out["agy_calls"] = out.get("agy_calls", 0) + 1
             record(role, res, "agy")
+            if writes and (page := await viz.record(cwd, before, res["codex_report"], f"{label} (agy)", plan_root)):
+                out["plan_view"] = page
             await show(key, f"{role.name} (agy)", "ok" if res["exit_code"] == 0 else "warn",
                        clip(res["codex_report"], viz.DETAIL_MAX))
             if res["exit_code"] == 0:
+                if writes and _valid_session(res.get("session_id")):
+                    out["sessions"].setdefault(role.name, res["session_id"])
                 return res
-            # agy lỗi (chưa cài, hết hạn mức...): vòng này dùng Codex với cài đặt chung.
+            # agy lỗi (chưa cài, hết hạn mức...): vai này dùng Codex với cài đặt chung từ đây về sau.
             out["steps"][-1]["fallback"] = "agy lỗi, chuyển sang Codex"
+            agy_off.add(role.name)
             m, e = pick_settings(role.name, None, model, reasoning_effort)
-        writes = role.sandbox == "workspace-write"
+            if resume:  # Codex không nối được phiên agy: mở phiên mới, gửi lại cả goal/plan.
+                out["sessions"].pop(role.name, None)
+                resume, prompt = None, f"{role.header}{task}\n{prompt}"
         before = await viz.snapshot(cwd) if writes else None
         await show(key, role.name, "running")
         res = await codex_exec(prompt, cwd, role.sandbox, m, timeout_sec, resume_session=resume, effort=e)
         await show(key, role.name, "ok" if res["exit_code"] == 0 else "fail", clip(res["codex_report"], viz.DETAIL_MAX))
         if writes:
-            label = f"{role.name} · vòng {len(out['rounds'])}" if out["rounds"] else role.name
             if page := await viz.record(cwd, before, res["codex_report"], label, plan_root):
                 out["plan_view"] = page
         out["codex_calls"] += 1
