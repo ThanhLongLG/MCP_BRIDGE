@@ -162,7 +162,7 @@ ban-hang.codex-wt/xuat-csv/    nhánh codex/xuat-csv   ◄── Codex 2 ┘ (m�
 
 - Mỗi việc chạy trong một **git worktree** riêng, đặt cạnh repo, trên nhánh `codex/<tên>`. Tối đa 6 việc mỗi lần gọi.
 - Worktree tạo từ commit cuối (HEAD): thay đổi chưa commit ở thư mục chính **không** có trong đó (server sẽ cảnh báo). Repo phải có ít nhất một commit.
-- Việc có `verify_cmd` thì chạy bằng nhóm vai như trên; không có thì một Codex.
+- Việc có `verify_cmd` thì chạy bằng nhóm vai như trên; không có thì một implementer (Codex, hoặc Gemini nếu bạn chọn `engine: "agy"` cho implementer).
 - Kết quả mỗi việc được commit lên nhánh riêng (`chore(codex): <tên>`). `overlapping_files` báo file bị nhiều việc cùng sửa (dễ xung đột khi merge).
 - **Server không bao giờ merge.** Quy trình sau đó: Claude review từng nhánh bằng `codex_review_branch` → hỏi bạn → bạn (hoặc Claude, khi được phép) merge → `codex_worktree_cleanup` gỡ worktree (nhánh vẫn giữ; xoá bằng `git branch -d codex/<tên>` khi không cần).
 - Song song **nhanh hơn nhưng không rẻ hơn**: các Codex dùng chung hạn mức tài khoản.

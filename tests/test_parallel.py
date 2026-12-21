@@ -141,3 +141,65 @@ def test_needs_a_commit(tmp_path, monkeypatch):
 )
 def test_slug(name, expected):
     assert slug(name) == expected
+
+
+class FakeAgy:
+    """agy giả cho implementer: ghi file theo "WRITE <file>", hoặc trả lỗi nếu fail=True."""
+
+    def __init__(self, fail: bool = False):
+        self.fail, self.calls = fail, []
+
+    async def __call__(self, prompt, cwd, model, timeout, effort=None, writes=False, resume=None):
+        self.calls.append((model, writes))
+        if self.fail:
+            return {"exit_code": 1, "session_id": None, "codex_report": "", "errors": ["quota"], "stderr_tail": "x"}
+        for line in prompt.splitlines():
+            if line.startswith("WRITE "):
+                (Path(cwd) / line[6:].strip()).write_text("x = 1\n")
+        return {"exit_code": 0, "session_id": "conv", "codex_report": "## Done\n- ok", "errors": [], "stderr_tail": ""}
+
+
+def run_agy(repo, monkeypatch, tasks, gem, **kw):
+    from codex_bridge.roles import RoleSetting
+
+    calls = []
+    fake = FakeCodex()
+
+    async def spy(prompt, cwd, sandbox, model, timeout, resume_session=None, effort=None):
+        calls.append(model)
+        return await fake(prompt, cwd, sandbox, model, timeout, resume_session, effort)
+
+    for mod in (parallel, team):
+        monkeypatch.setattr(mod, "codex_exec", spy)
+        monkeypatch.setattr(mod, "agy_exec", gem)
+    rs = {"implementer": RoleSetting(engine="agy", model="gemini-x")}
+    return asyncio.run(parallel.run_parallel(repo, tasks, role_settings=rs, **kw)), calls
+
+
+def test_task_without_verify_runs_implementer_on_agy(repo, monkeypatch):
+    gem = FakeAgy()
+    out, codex_models = run_agy(repo, monkeypatch, [ParallelTask(name="ui", plan="WRITE ui.py")], gem)
+    t = out["tasks"][0]
+    assert t["status"] == "done" and t["engine"] == "agy" and t["files"] == ["ui.py"]
+    assert gem.calls == [("gemini-x", True)]  # agy sửa file, với model của agy
+    assert codex_models == [] and t["codex_calls"] == 0
+    assert out["agy_calls"] == 1 and out["codex_calls"] == 0
+
+
+def test_task_without_verify_falls_back_to_codex_without_agy_model(repo, monkeypatch):
+    out, codex_models = run_agy(repo, monkeypatch, [ParallelTask(name="ui", plan="WRITE ui.py")], FakeAgy(fail=True))
+    t = out["tasks"][0]
+    assert t["status"] == "done" and t["fallback"] and t["agy_errors"] == ["quota"]
+    assert codex_models == [None], "model của agy không được đưa sang Codex"
+    assert t["codex_calls"] == 1 and t["agy_calls"] == 1 and t["files"] == ["ui.py"]
+
+
+def test_task_with_verify_reports_agy_calls(repo, monkeypatch):
+    (repo / "ok.py").write_text("")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "ok")
+    task = ParallelTask(name="team", plan="WRITE t.py", verify_cmd=f"{PY} ok.py")
+    out, _ = run_agy(repo, monkeypatch, [task], FakeAgy())
+    t = out["tasks"][0]
+    assert t["status"] == "passed" and t["agy_calls"] == 1 and t["codex_calls"] == 2  # tester + reviewer
+    assert out["agy_calls"] == 1

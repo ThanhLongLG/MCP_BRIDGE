@@ -12,12 +12,13 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 
 from . import worktree as wt
+from .agy import agy_exec
 from .codex import codex_exec
 from .config import DEFAULT_TIMEOUT, LOG_DIR_NAME, MAX_PARALLEL, MAX_PARALLEL_TASKS, PLAN_HEADER
 from .git import branch_files, changed_paths
 from .team import check_settings, run_team
 from .verify import parse_cmd
-from .roles import RoleSetting, pick_settings
+from .roles import RoleSetting, pick_engine, pick_settings
 from . import viz
 from .workspace import brief, save_log
 
@@ -27,9 +28,46 @@ class ParallelTask(BaseModel):
     plan: str = Field(description="Plan đầy đủ cho việc này (mục tiêu, bối cảnh, các bước, tiêu chí xong).")
     goal: str = Field("", description="Mục tiêu 1 câu (dùng khi có verify_cmd). Để trống = dùng name.")
     verify_cmd: str | None = Field(
-        None, description="Có lệnh kiểm tra thì việc chạy bằng nhóm vai (như codex_run_team); không có thì một Codex."
+        None, description="Có lệnh kiểm tra thì việc chạy bằng nhóm vai (như codex_run_team); không có thì một lượt "
+        "implementer (Codex, hoặc agy nếu role_settings chọn engine=agy cho implementer)."
     )
     quick_verify_cmd: str | None = None
+
+
+async def _single(
+    t: ParallelTask,
+    path: Path,
+    repo: Path,
+    model: str | None,
+    effort: str | None,
+    role_settings: dict | None,
+    timeout_sec: int,
+    item: dict,
+) -> dict:
+    """Việc không có verify_cmd: một lượt implementer. engine=agy thì agy sửa file, lỗi thì chuyển Codex.
+
+    Ghi số lượt (`codex_calls`, `agy_calls`), `engine` và `fallback` vào `item`.
+    """
+    prompt = PLAN_HEADER + t.plan
+    before = await viz.snapshot(path)
+    item["codex_calls"] = 0
+    if pick_engine("implementer", role_settings) == "agy":
+        m, e = pick_settings("implementer", role_settings, model, effort)
+        res = await agy_exec(prompt, path, m, timeout_sec, effort=e, writes=True)
+        item.update(agy_calls=1, engine="agy")
+        if res["exit_code"] == 0:
+            await viz.record(path, before, res["codex_report"], f"việc {t.name} (agy)", plan_root=repo)
+            return res
+        # agy lỗi: chạy Codex với cài đặt chung (model agy không được đưa sang Codex).
+        item.update(fallback="agy lỗi, chuyển sang Codex", agy_errors=res["errors"])
+        before = await viz.snapshot(path)
+    codex_settings = role_settings if pick_engine("implementer", role_settings) == "codex" else None
+    m, e = pick_settings("implementer", codex_settings, model, effort)
+    res = await codex_exec(prompt, path, "workspace-write", m, timeout_sec, effort=e)
+    item["codex_calls"] = 1
+    # Ghi trước khi commit: sau commit diff so với HEAD sẽ rỗng.
+    await viz.record(path, before, res["codex_report"], f"việc {t.name}", plan_root=repo)
+    return res
 
 
 async def run_parallel(
@@ -103,18 +141,14 @@ async def run_parallel(
                     item.update(
                         status=res["status"],
                         codex_calls=res["codex_calls"],
+                        **({"agy_calls": res["agy_calls"]} if res.get("agy_calls") else {}),
                         report=(res["steps"][-1].get("report", "") if res["steps"] else ""),
                         rounds=len(res["rounds"]),
                     )
                 else:
-                    m, e = pick_settings("implementer", role_settings, model, reasoning_effort)
-                    before = await viz.snapshot(path)
-                    res = await codex_exec(PLAN_HEADER + t.plan, path, "workspace-write", m, timeout_sec, effort=e)
-                    # Ghi trước khi commit: sau commit diff so với HEAD sẽ rỗng.
-                    await viz.record(path, before, res["codex_report"], f"việc {t.name}", plan_root=repo)
+                    res = await _single(t, path, repo, model, reasoning_effort, role_settings, timeout_sec, item)
                     item.update(
                         status="done" if res["exit_code"] == 0 else "codex_failed",
-                        codex_calls=1,
                         session_id=res["session_id"],
                         report=res["codex_report"],
                         **({"errors": res["errors"]} if res["errors"] else {}),
@@ -162,6 +196,7 @@ async def run_parallel(
         **({"plan_view": str(page)} if page.is_file() else {}),
         "max_parallel": max(1, max_parallel),
         "codex_calls": sum(r.get("codex_calls", 0) for r in results),
+        **({"agy_calls": n} if (n := sum(r.get("agy_calls", 0) for r in results)) else {}),
         "elapsed_sec": round(time.monotonic() - t0),
         "tasks": results,
         "overlapping_files": overlap,
