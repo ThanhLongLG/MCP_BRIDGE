@@ -467,7 +467,21 @@ document.getElementById("pick").onchange = e => {
 const auto = document.getElementById("auto");
 let timer;
 auto.checked = localStorage.getItem("planAuto") === "1";
-const arm = () => { clearInterval(timer); if (auto.checked) timer = setInterval(() => location.reload(), 5000); };
+// Làm mới không tải lại trang: nạp lại plan.js bằng thẻ <script> mới (fetch bị chặn trên file://),
+// chỉ vẽ lại khi dữ liệu đổi (hoặc có lần chạy đang chạy, để cập nhật thời gian). Giữ nguyên vị trí cuộn.
+let lastJson = JSON.stringify(window.PLAN || null);
+function poll() {
+  const s = document.createElement("script");
+  s.src = "../.codex-bridge/plan.js?t=" + Date.now();
+  s.onload = s.onerror = () => {
+    s.remove();
+    const now = JSON.stringify(window.PLAN || null);
+    const running = ((window.PLAN && window.PLAN.runs) || []).some(r => r && r.status === "running");
+    if (now !== lastJson || running) { lastJson = now; render(window.PLAN); }
+  };
+  document.head.appendChild(s);
+}
+const arm = () => { clearInterval(timer); if (auto.checked) timer = setInterval(poll, 5000); };
 auto.onchange = () => { localStorage.setItem("planAuto", auto.checked ? "1" : "0"); arm(); };
 arm();
 
