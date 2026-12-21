@@ -201,7 +201,7 @@ async def codex_run_parallel(
     Chỉ dùng khi các việc không sửa chung file (ví dụ module khác nhau); việc phụ thuộc nhau thì
     chạy tuần tự bằng codex_run_plan/codex_run_team. Worktree tạo từ HEAD (commit cuối) của repo,
     đặt cạnh repo ở `<repo>.codex-wt/<tên>`. Mỗi việc có `verify_cmd` thì chạy bằng nhóm vai như
-    codex_run_team, không có thì một Codex. Tối đa `max_parallel` Codex cùng lúc; tất cả dùng chung
+    codex_run_team, không có thì một implementer (Codex, hoặc agy nếu role_settings chọn). Tối đa `max_parallel` Codex cùng lúc; tất cả dùng chung
     hạn mức của tài khoản. Với commit=True, kết quả mỗi việc được commit lên nhánh riêng của nó.
 
     Mỗi việc trả `brief` (mục câu hỏi/lỗi trong báo cáo của Codex), bản đầy đủ ở `report_log`.
