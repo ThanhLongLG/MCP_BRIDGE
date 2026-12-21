@@ -98,15 +98,77 @@ def test_attaches_to_doing_step_and_keeps_user_plan(repo, monkeypatch):
     assert plan["activity"][0]["tool"].startswith("Codex")
 
 
-def test_read_only_and_non_git_record_nothing(repo, tmp_path, monkeypatch):
+def test_read_only_and_non_git_show_progress_but_no_edits(repo, tmp_path, monkeypatch):
     monkeypatch.setattr(tools, "codex_exec", fake_writer)
     out = asyncio.run(tools.codex_run_plan("look", str(repo), sandbox="read-only"))
-    assert "plan_view" not in out and not (repo / ".codex-bridge" / "plan.js").exists()
+    assert out["plan_view"] and _edits(_plan(repo)) == {}
+    assert _run0(repo)["status"] == "done"
 
     plain = tmp_path / "plain"
     plain.mkdir()
     out = asyncio.run(tools.codex_run_plan("do it", str(plain)))
-    assert "plan_view" not in out
+    assert out["plan_view"] and _edits(_plan(plain)) == {}
+
+
+def test_run_plan_shows_running_from_the_start(repo, monkeypatch):
+    seen = {}
+
+    async def fake(prompt, cwd, sandbox, model, timeout, resume_session=None, effort=None):
+        seen["page"] = (repo / ".codex-bridge" / "plan-view.html").is_file()
+        seen["run"] = _run0(repo)
+        return await fake_writer(prompt, cwd, sandbox, model, timeout)
+
+    monkeypatch.setattr(tools, "codex_exec", fake)
+    asyncio.run(tools.codex_run_plan("Goal: sửa giao diện Docker\nSteps: ...", str(repo)))
+    assert seen["page"] and seen["run"]["status"] == "running"
+    assert seen["run"]["title"] == "sửa giao diện Docker"
+    assert [(e["key"], e["state"]) for e in seen["run"]["events"]] == [("codex", "running")]
+    run = _run0(repo)
+    assert (run["tool"], run["status"], run["codex_calls"]) == ("codex_run_plan", "done", 1)
+    assert run["events"][0]["state"] == "ok" and "đổi x thành 2" in run["events"][0]["detail"]
+
+
+def test_crash_mid_run_closes_the_run_as_error(repo, monkeypatch):
+    async def boom(*a, **k):
+        raise RuntimeError("codex chết")
+
+    monkeypatch.setattr(tools, "codex_exec", boom)
+    with pytest.raises(RuntimeError):
+        asyncio.run(tools.codex_run_plan("do it", str(repo)))
+    run = _run0(repo)
+    assert run["status"] == "error" and "codex chết" in run["error"]
+    assert run["events"][0]["state"] == "warn"  # không còn "đang chạy"
+
+    monkeypatch.setattr(team, "codex_exec", boom)
+    with pytest.raises(RuntimeError):
+        asyncio.run(team.run_team("g", "p", repo, f"{PY} -c pass"))
+    run = _run0(repo)
+    assert (run["tool"], run["status"]) == ("codex_run_team", "error")
+
+
+def test_stale_doing_step_does_not_catch_new_edits(repo, monkeypatch):
+    d = repo / ".codex-bridge"
+    d.mkdir()
+    step = {"text": "việc cũ", "status": "doing", "files": ["a.py"], "since": time.time() - 3600}
+    (d / "plan.js").write_text("window.PLAN = " + json.dumps({"steps": [step]}) + ";", encoding="utf-8")
+    monkeypatch.setattr(tools, "codex_exec", fake_writer)
+    asyncio.run(tools.codex_run_plan("do it", str(repo)))
+
+    plan = _plan(repo)
+    assert "edits" not in plan["steps"][0]
+    assert {e["file"]: e["stale_step"] for e in plan["edits"]} == {"a.py": "việc cũ", "new.py": "việc cũ"}
+
+
+def test_fresh_doing_step_flags_files_outside_its_list(repo, monkeypatch):
+    d = repo / ".codex-bridge"
+    d.mkdir()
+    (d / "plan.js").write_text('window.PLAN = {"steps": [{"text": "s", "status": "doing", "files": ["./a.py"]}]};')
+    monkeypatch.setattr(tools, "codex_exec", fake_writer)
+    asyncio.run(tools.codex_run_plan("do it", str(repo)))
+
+    step = _plan(repo)["steps"][0]
+    flags = {e["file"]: e.get("off_step", False) for e in step["edits"]}
+    assert flags == {"a.py": False, "new.py": True} and step["since"] > 0
 
 
 def test_broken_plan_file_is_left_alone_and_tool_still_works(repo, monkeypatch):
@@ -267,3 +329,22 @@ def test_parallel_records_into_main_repo_before_commit(repo, monkeypatch):
         assert task["branch"] == out["tasks"][0]["branch"]
     finally:
         asyncio.run(tools.codex_worktree_cleanup(str(repo), force=True))
+
+
+def test_tree_of_counts_files_per_folder_up_to_three_levels():
+    paths = ["README.md", "src/a.py", "src/b.py", "src/ui/v.cs", "src/ui/deep/x/y/z.cs", "docs\\g.md"]
+    assert viz.tree_of(paths) == {
+        "dirs": {"": 1, "docs": 1, "src": 2, "src/ui": 1, "src/ui/deep": 1}, "total": 6}
+
+
+def test_tree_of_falls_back_to_two_levels_when_too_many_folders():
+    paths = [f"a/b{i}/c{i}/f.py" for i in range(viz.TREE_MAX_DIRS + 1)]
+    tree = viz.tree_of(paths)
+    assert len(tree["dirs"]) == viz.TREE_MAX_DIRS + 1 and "a/b0" in tree["dirs"] and "a/b0/c0" not in tree["dirs"]
+
+
+def test_run_writes_real_project_tree(repo, monkeypatch):
+    monkeypatch.setattr(tools, "codex_exec", fake_writer)
+    asyncio.run(tools.codex_run_plan("do it", str(repo)))
+    tree = _plan(repo)["tree"]
+    assert tree["total"] >= 1 and "" in tree["dirs"]

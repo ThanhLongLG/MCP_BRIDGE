@@ -228,9 +228,9 @@ Bật **Tự làm mới (5s)** để trang cập nhật trong lúc làm. Mở tr
 | Mục | Nội dung |
 |---|---|
 | **Các bước** | Kế hoạch Claude viết: mỗi bước một thẻ (chưa làm / đang làm / xong), có thanh tiến độ. Bấm thẻ để nhảy tới chỗ sửa của bước đó |
-| **Tiến độ Codex** | Với `codex_run_team`: mỗi vòng một hàng `implementer → test → reviewer`, chip vàng là đang chạy, xanh đạt, đỏ không đạt; bấm chip xem báo cáo, output test, nhận xét và `VERDICT` của reviewer. Với `codex_run_parallel`: mỗi việc một chip (đang chờ / đang chạy / xong) |
+| **Tiến độ Codex** | Mọi tool giao việc cho Codex đều hiện ở đây ngay khi bắt đầu (trang có sẵn từ giây đầu). `codex_run_plan` / `codex_followup`: một chip Codex (đang chạy → xong / thất bại), bấm xem báo cáo. Tool lỗi giữa chừng thì lần chạy hiện "lỗi" kèm thông báo. Với `codex_run_team`: mỗi vòng một hàng `implementer → test → reviewer`, chip vàng là đang chạy, xanh đạt, đỏ không đạt; bấm chip xem báo cáo, output test, nhận xét và `VERDICT` của reviewer. Với `codex_run_parallel`: mỗi việc một chip (đang chờ / đang chạy / xong) |
 | **Chỗ đã sửa** | Xếp theo bước, tên bước là mục đích. Mỗi file một dòng `+thêm −bớt`, nhãn `Claude` hoặc `Codex · <vai/việc>` (kèm "Codex ghi: …" lấy từ báo cáo); bấm để mở diff so với HEAD. Bước đã xong tự thu gọn |
-| **Module bị đụng tới** | Sơ đồ các tầng của codex-bridge, tô màu theo trạng thái (dự án khác: file hiện thành một hàng) |
+| **Thư mục bị đụng tới** | Vẽ theo cây thư mục thật của dự án (lấy từ `git ls-files`, mọi ngôn ngữ): mỗi thư mục cấp 1 có file trong kế hoạch hoặc đã sửa là một ô, viền theo trạng thái (sẽ sửa / đang sửa / xong), bên trong là các file đó và các thư mục con kèm số file; bấm ô để xem hết thư mục con. Thư mục không bị đụng hiện thành hàng nhỏ bên dưới. Chỉ lưu tên thư mục và số file, không lưu tên file |
 | **Vừa sửa** | 30 lần sửa gần nhất |
 
 ### Ai ghi dữ liệu
@@ -271,9 +271,8 @@ Hook không bao giờ làm gián đoạn Claude (lỗi bị bỏ qua). File bị
 ### Giới hạn hiện tại
 
 - Hook chỉ thấy sửa bằng công cụ Edit/Write của Claude, không thấy sửa bằng lệnh shell.
-- File được gắn vào bước đang ở trạng thái "đang làm": kế hoạch không cập nhật thì chỗ sửa mới có thể bị gắn vào bước cũ.
+- File được gắn vào bước đang "đang làm". Nếu đã có commit sau lần đầu bước đó nhận chỗ sửa (bước bị bỏ quên), chỗ sửa mới vào "Ngoài kế hoạch" với nhãn **bước cũ chưa cập nhật**; file không có trong `files` của bước có nhãn **ngoài file của bước**. Commit giữa chừng một bước cũng khiến bước đó bị coi là cũ.
 - Diff tính so với HEAD, nên một file sửa ở hai bước thì bước sau hiện cả thay đổi của bước trước.
-- Nếu tool bị lỗi văng ra giữa chừng, lần chạy đó có thể đứng ở "đang chạy" trên trang.
 - "Codex ghi: …" là lời Codex tự khai; diff mới là bằng chứng.
 
 ---

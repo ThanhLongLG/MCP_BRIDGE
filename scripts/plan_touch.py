@@ -14,6 +14,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -61,16 +62,22 @@ def save(path: Path, plan: dict) -> None:
     os.replace(tmp, path)
 
 
-def archive_if_stale(root: Path, plan_path: Path) -> bool:
-    """Như codex_bridge.viz._archive_if_stale. Trả True nếu đã chuyển kế hoạch cũ đi."""
+def head_time(root: Path) -> float | None:
+    """Thời điểm commit HEAD (epoch giây); None nếu không có."""
     try:
         code, out = _git(root, "log", "-1", "--format=%ct")
     except (OSError, subprocess.SubprocessError):
-        return False
-    if code != 0 or not out.strip().isdigit():
+        return None
+    return float(out.strip()) if code == 0 and out.strip().isdigit() else None
+
+
+def archive_if_stale(root: Path, plan_path: Path) -> bool:
+    """Như codex_bridge.viz._archive_if_stale. Trả True nếu đã chuyển kế hoạch cũ đi."""
+    head_ts = head_time(root)
+    if head_ts is None:
         return False
     mtime = plan_path.stat().st_mtime
-    if mtime >= float(out.strip()):
+    if mtime >= head_ts:
         return False
     steps = load(plan_path).get("steps") or []
     if any(isinstance(s, dict) and s.get("status") == "doing" for s in steps):
@@ -136,11 +143,54 @@ def file_diff(root: Path, rel: str) -> dict | None:
     }
 
 
-def _attach(plan: dict, entry: dict) -> None:
-    """Gắn vào bước đang làm (bước "doing" đầu tiên); không có thì vào danh sách ngoài kế hoạch."""
+def _norm(path: str) -> str:
+    return str(path).replace("\\", "/").removeprefix("./")
+
+
+TREE_DEPTH, TREE_MAX_DIRS = 3, 400
+
+
+def tree_of(paths: list[str]) -> dict:
+    """Như codex_bridge.viz.tree_of: {"dirs": {thư mục: số file trực tiếp}, "total": n}."""
+    def count(depth: int) -> dict:
+        dirs: dict = {}
+        for p in paths:
+            d = "/".join(_norm(p).split("/")[:-1][:depth])
+            dirs[d] = dirs.get(d, 0) + 1
+        return dirs
+
+    dirs = count(TREE_DEPTH)
+    if len(dirs) > TREE_MAX_DIRS:
+        dirs = count(2)
+    return {"dirs": dict(sorted(dirs.items())), "total": len(paths)}
+
+
+def project_tree(root: Path) -> dict | None:
+    """Cây thư mục từ git ls-files; None nếu không lấy được. Bỏ file rác như git.changed_paths."""
+    try:
+        code, out = _git(root, "ls-files")
+    except (OSError, subprocess.SubprocessError):
+        return None
+    junk = ("__pycache__/", ".pytest_cache/")
+    files = [p for p in out.splitlines() if p and not p.endswith((".pyc", ".pyo")) and not any(j in p + "/" for j in junk)]
+    return tree_of(files) if code == 0 and files else None
+
+
+def _attach(plan: dict, entry: dict, head_ts: float | None = None) -> None:
+    """Như codex_bridge.viz._attach: bước "doing" đầu tiên, trừ khi nó đã bị bỏ quên (có commit sau
+    `since`) thì vào ngoài kế hoạch với `stale_step`; file không có trong `files` của bước → `off_step`."""
     steps = plan.get("steps") if isinstance(plan.get("steps"), list) else []
-    target = next((s for s in steps if isinstance(s, dict) and s.get("status") == "doing"), None)
-    holder = target if target is not None else plan
+    step = next((s for s in steps if isinstance(s, dict) and s.get("status") == "doing"), None)
+    holder = plan
+    if step is not None:
+        since = step.setdefault("since", time.time())
+        if head_ts is not None and isinstance(since, (int, float)) and since < head_ts:
+            entry["stale_step"] = str(step.get("text", ""))[:120]
+        else:
+            holder = step
+            files = {_norm(f) for f in step.get("files", []) if isinstance(f, str)}
+            if files and _norm(entry["file"]) not in files:
+                entry["off_step"] = True
     edits = [e for e in holder.get("edits", []) if e.get("file") != entry["file"]]
     holder["edits"] = edits + [entry]
 
@@ -165,7 +215,11 @@ def record(event: dict, root: Path, now: str) -> bool:
     plan["activity"] = activity[:ACTIVITY_MAX]
     diff = file_diff(root, rel)
     if diff is not None:
-        _attach(plan, {"file": rel, "by": "claude", "at": now, **diff})
+        _attach(plan, {"file": rel, "by": "claude", "at": now, **diff}, head_time(root))
+    if "tree" not in plan:  # một lần mỗi kế hoạch; server làm mới mỗi khi Codex chạy
+        tree = project_tree(root)
+        if tree:
+            plan["tree"] = tree
     plan["updated"] = now
     save(plan_path, plan)
     return True

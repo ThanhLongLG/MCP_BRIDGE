@@ -137,7 +137,11 @@ async def run_parallel(
                                 item.get("error") or item.get("brief", ""), branch=branch, status=item["status"])
         return item
 
-    results = await asyncio.gather(*(one(*m) for m in made))
+    try:  # từng việc đã tự bắt lỗi; còn lại là bị huỷ giữa chừng: vẫn đóng lần chạy trên trang
+        results = await asyncio.gather(*(one(*m) for m in made))
+    except BaseException as e:
+        await viz.run_abort(repo, run_id, e)
+        raise
     failed = sum(r["status"] not in ("done", "passed") for r in results)
     await viz.run_end(repo, run_id, "done" if not failed else f"{failed}/{len(results)} việc chưa đạt",
                       codex_calls=sum(r.get("codex_calls", 0) for r in results),

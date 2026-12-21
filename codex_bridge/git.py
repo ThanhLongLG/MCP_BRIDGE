@@ -92,6 +92,12 @@ async def changed_paths(cwd: Path) -> list[str]:
     return [p for p in paths if p and not _is_junk(p)]
 
 
+async def tracked_files(cwd: Path) -> list[str] | None:
+    """Mọi file git đang theo dõi (đường dẫn tương đối); None nếu không phải repo."""
+    code, out, _ = await run(["git", "-c", "core.quotepath=off", "ls-files"], cwd)
+    return [p for p in out.splitlines() if p and not _is_junk(p)] if code == 0 else None
+
+
 async def head_time(cwd: Path) -> float | None:
     """Thời điểm (epoch giây) của commit HEAD; None nếu chưa có commit hoặc không phải repo."""
     code, out, _ = await run(["git", "log", "-1", "--format=%ct"], cwd)
