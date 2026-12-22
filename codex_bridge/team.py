@@ -31,7 +31,7 @@ from .roles import (
     reviewer_approved,
 )
 from .verify import parse_cmd, run_verify
-from . import scope, viz
+from . import checkpoint, scope, viz
 from .workspace import brief, clip, save_log
 
 REVIEW_DIFF_CHARS = 20000
@@ -93,8 +93,10 @@ async def run_team(
     role_settings: dict[str, RoleSetting] | None = None,
     plan_root: Path | None = None,
     allowed_paths: list[str] | None = None,
+    checkpoints: bool = True,
 ) -> dict:
-    """`plan_root`: dự án có trang plan-view để ghi file Codex sửa (mặc định `cwd`; worktree thì là repo chính)."""
+    """`plan_root`: dự án có trang plan-view để ghi file Codex sửa (mặc định `cwd`; worktree thì là repo chính).
+    `checkpoints`: chụp thư mục trước khi chạy và ở mỗi vòng (xem checkpoint.py)."""
     # Kiểm tra lệnh và mức suy luận trước khi tốn lượt Codex nào.
     check_settings(model, reasoning_effort, role_settings)
     parse_cmd(verify_cmd)
@@ -120,6 +122,19 @@ async def run_team(
     }
     if not git:
         out["note"] = "Không phải git repo: không phát hiện được 'bị kẹt' và không kiểm tra được tester sửa file nào."
+
+    marks = checkpoint.new_run()
+
+    async def mark(name: str) -> dict[str, str]:
+        """{"checkpoint": ref}, hoặc rỗng. Không chụp được thì ghi lý do rồi chạy tiếp: mốc chỉ là phần phụ."""
+        if not (git and checkpoints) or "checkpoint_error" in out:
+            return {}
+        try:
+            await checkpoint.save(cwd, f"{marks}/{name}")
+            return {"checkpoint": f"{marks}/{name}"}
+        except Exception as e:  # noqa: BLE001
+            out["checkpoint_error"] = f"Không lưu được mốc {name}: {e}"[:400]
+            return {}
 
     def budget_reason() -> str | None:
         if out["codex_calls"] + out.get("agy_calls", 0) >= max_codex_calls:
@@ -244,6 +259,15 @@ async def run_team(
 
     async def body() -> dict:
         """Các bước 1-4; tách ra để lỗi văng giữa chừng vẫn đóng lần chạy trên trang."""
+        # File người dùng đang sửa dở từ trước: reviewer cũng thấy trong diff, phải nói để khỏi bắt Codex bỏ đi.
+        already = sorted(await change_hashes(cwd)) if git else []
+        if start := (await mark("start")).get("checkpoint"):
+            out["checkpoint_start"] = start
+            try:
+                await checkpoint.prune(cwd)
+            except Exception:  # noqa: BLE001 - dọn mốc cũ không quan trọng bằng việc đang giao
+                pass
+
         # 1. Implementer làm theo plan.
         impl = await call(IMPLEMENTER, IMPLEMENTER.header + task)
         if impl is None:
@@ -279,6 +303,7 @@ async def run_team(
                     out["status"] = "stuck_no_changes"
                     break
                 last_fp = fp
+                rnd.update(await mark(f"r{r}"))
 
             await show(f"r{r}-verify", "test", "running", cmd=quick_verify_cmd or verify_cmd)
             v = await run_verify(quick_verify_cmd or verify_cmd, cwd, label=f"verify-r{r}")
@@ -298,6 +323,14 @@ async def run_team(
                 )
                 if git:
                     prompt += f"\n## Diff against HEAD, new files included\n```diff\n{d['diff']}\n```\n"
+                if already:
+                    more = f"\n- ... and {len(already) - REVIEW_LIST_MAX} more" if len(already) > REVIEW_LIST_MAX else ""
+                    prompt += (
+                        "\n## Changed before this task\nThe user already had uncommitted changes in these files when the task "
+                        "started, and the diff includes them. Never ask to remove, revert or exclude those earlier changes. "
+                        "Still report bugs in what the task itself changed there:\n- "
+                        + "\n- ".join(already[:REVIEW_LIST_MAX]) + more + "\n"
+                    )
                 omitted = d.get("omitted", [])
                 if omitted:
                     more = f"\n- ... and {len(omitted) - REVIEW_LIST_MAX} more" if len(omitted) > REVIEW_LIST_MAX else ""

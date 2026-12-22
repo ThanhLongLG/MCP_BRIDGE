@@ -81,4 +81,7 @@ TEAM_MAX_SEC = int(os.environ.get("CODEX_TEAM_MAX_SEC", "3600"))
 # ---------------------------------------------------------------------------
 # Số Codex chạy cùng lúc. Tất cả dùng chung hạn mức của tài khoản đang đăng nhập.
 MAX_PARALLEL = int(os.environ.get("CODEX_MAX_PARALLEL", "2"))
+# Mốc mỗi vòng của codex_run_team: giữ của ngần này lần chạy; thư mục lớn hơn mức MB thì không chụp.
+CHECKPOINT_RUNS = 5
+CHECKPOINT_MAX_MB = 200
 MAX_PARALLEL_TASKS = 6  # số việc tối đa trong một lần gọi

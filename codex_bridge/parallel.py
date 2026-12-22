@@ -154,6 +154,7 @@ async def run_parallel(
                         role_settings=role_settings,
                         plan_root=cwd,
                         allowed_paths=scopes[t.name],
+                        checkpoints=False,  # việc này có worktree và nhánh riêng, bỏ cả nhánh là xong
                     )
                     item.update(
                         status=res["status"],
