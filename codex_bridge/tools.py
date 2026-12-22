@@ -16,11 +16,11 @@ from .config import (
     TEAM_MAX_CODEX_CALLS,
     TEAM_MAX_ROUNDS,
 )
-from .git import branch_diff, git_diff, git_summary
+from .git import GIT, branch_diff, git_diff, git_summary
 from .parallel import ParallelTask, run_parallel
 from .roles import RoleName, RoleSetting
 from .team import run_team
-from . import scope, viz
+from . import checkpoint, scope, viz
 from .workspace import check_dir, clip, list_logs, save_log
 
 # Kẹp tham số số học do Claude truyền vào: giá trị âm, 0 hay quá lớn không làm hỏng server.
@@ -172,6 +172,8 @@ async def codex_run_team(
     error (lỗi giữa chừng, xem `error`; các bước đã chạy vẫn còn trong `steps`) | outside_allowed_paths.
     `allowed_paths`: file/thư mục (theo working_dir) được sửa, ví dụ ["src/pay"]; tester vẫn được thêm file test
     ở chỗ khác. Vai nào sửa ra ngoài thì dừng ngay, xem `outside_files` (không tự hoàn tác).
+    Mốc để quay lại: `checkpoint_start` (trước khi Codex chạy) và `checkpoint` trong từng vòng của `rounds` (code
+    được kiểm tra ở vòng đó). So hai mốc bằng `git diff <mốc> <mốc>`; vòng sau làm hỏng thì dùng codex_restore_checkpoint.
     Luôn tự xem lại `rounds` và diff trước khi báo người dùng; dù status là passed cũng vậy.
     `review.diff_omitted` trong `rounds`: file reviewer không được đưa đủ diff (quá dài), hãy tự xem kỹ.
     Trong `steps`, chỉ bước cuối và lần review cuối có `report`; các bước khác chỉ có `brief`
@@ -202,6 +204,18 @@ async def codex_run_team(
         role_settings=role_settings,
         allowed_paths=allowed_paths,
     )
+
+
+async def codex_restore_checkpoint(working_dir: str, checkpoint_ref: str, apply: bool = False) -> dict:
+    """Đưa các file trong working_dir về đúng một mốc của codex_run_team (`checkpoint_start` hoặc `rounds[i].checkpoint`).
+
+    Mặc định chỉ XEM TRƯỚC: `would_restore`, `would_delete`, không đổi gì. Cho người dùng xem hai danh sách đó và HỎI,
+    được đồng ý mới gọi lại với apply=True: mọi thay đổi sau mốc, kể cả chỗ người dùng tự sửa, bị thay bằng bản cũ, và
+    file tạo sau mốc bị xoá. Hiện trạng được chụp trước vào `undo`: gọi tool này với `undo` để huỷ việc quay lại.
+    Không đụng tới commit, nhánh, phần đã `git add` và file bị gitignore. Dùng đúng `working_dir` của lần chạy đó.
+    Sau khi quay lại, phiên Codex cũ vẫn nhớ code mới hơn: nói rõ trong codex_followup, hoặc giao plan mới.
+    """
+    return await checkpoint.restore(check_dir(working_dir), checkpoint_ref, apply)
 
 
 async def codex_run_parallel(
@@ -272,7 +286,7 @@ async def codex_worktree_cleanup(working_dir: str, names: list[str] | None = Non
         else:
             ok, err = False, f"Không do codex-bridge tạo (nằm ngoài {parent}): để người dùng tự gỡ."
         (removed if ok else skipped).append({**item, **({} if ok else {"reason": err})})
-    await wt.run(["git", "worktree", "prune"], repo)
+    await wt.run([*GIT, "worktree", "prune"], repo)
     if parent.is_dir() and not any(parent.iterdir()):
         parent.rmdir()  # không còn worktree nào: bỏ luôn thư mục <repo>.codex-wt rỗng
     return {"removed": removed, "skipped": skipped}
@@ -284,6 +298,7 @@ ALL_TOOLS = [
     codex_review_changes,
     codex_history,
     codex_run_team,
+    codex_restore_checkpoint,
     codex_run_parallel,
     codex_review_branch,
     codex_worktree_cleanup,

@@ -10,6 +10,12 @@ from pathlib import Path, PurePosixPath
 from .config import FILES_MAX
 from .process import run, timed_out
 
+# Phần đầu của MỌI lệnh git mà server chạy.
+# - quotepath=off: giữ nguyên tên file có dấu tiếng Việt.
+# - hooksPath trỏ vào chỗ không tồn tại = không hook nào chạy. Dự án dùng husky để hook ngay trong repo, tức Codex
+#   sửa được, còn server chạy ngoài sandbox. Ngay `git diff` / `git status` cũng chạy hook post-index-change.
+GIT = ("git", "-c", "core.quotepath=off", "-c", "core.hooksPath=/dev/null")
+
 # File sinh ra khi chạy code/test, không phải thay đổi thật: lọc khỏi danh sách file mới.
 _JUNK_DIRS = {"__pycache__", ".pytest_cache"}
 _JUNK_SUFFIXES = {".pyc", ".pyo"}
@@ -26,8 +32,7 @@ class GitError(RuntimeError):
 
 async def _run_git(cwd: Path, *args: str) -> tuple[int, str, str]:
     """Chạy git, chỉ ném lỗi khi quá giờ (dùng khi mã thoát khác 0 là câu trả lời hợp lệ)."""
-    # quotepath=off: giữ nguyên tên file có dấu tiếng Việt
-    code, out, err = await run(["git", "-c", "core.quotepath=off", *args], cwd)
+    code, out, err = await run([*GIT, *args], cwd)
     if timed_out(code, err):
         raise GitError(f"git {args[0]} quá giờ")
     return code, out, err
@@ -150,13 +155,13 @@ async def changed_paths(cwd: Path) -> list[str]:
 
 async def tracked_files(cwd: Path) -> list[str] | None:
     """Mọi file git đang theo dõi (đường dẫn tương đối); None nếu không phải repo."""
-    code, out, _ = await run(["git", "-c", "core.quotepath=off", "ls-files"], cwd)
+    code, out, _ = await run([*GIT, "ls-files"], cwd)
     return [p for p in out.splitlines() if p and not _is_junk(p)] if code == 0 else None
 
 
 async def head_time(cwd: Path) -> float | None:
     """Thời điểm (epoch giây) của commit HEAD; None nếu chưa có commit hoặc không phải repo."""
-    code, out, _ = await run(["git", "log", "-1", "--format=%ct"], cwd)
+    code, out, _ = await run([*GIT, "log", "-1", "--format=%ct"], cwd)
     return float(out.strip()) if code == 0 and out.strip().isdigit() else None
 
 
@@ -261,7 +266,7 @@ async def branch_diff(
     """Diff của nhánh so với điểm nó tách ra từ HEAD hiện tại (như một PR)."""
     if not branch or branch.startswith("-"):  # tránh git hiểu tên nhánh thành một cờ
         raise ValueError(f"Tên nhánh không hợp lệ: {branch!r}")
-    code, base, err = await run(["git", "merge-base", "HEAD", branch], repo)
+    code, base, err = await run([*GIT, "merge-base", "HEAD", branch], repo)
     if code != 0:
         raise ValueError(f"Không tìm thấy nhánh {branch} hoặc điểm chung với HEAD: {err.strip()}")
     base = base.strip()

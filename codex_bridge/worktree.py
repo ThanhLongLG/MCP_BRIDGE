@@ -12,7 +12,7 @@ import tempfile
 import unicodedata
 from pathlib import Path
 
-from .git import changed_paths
+from .git import GIT, changed_paths
 from .process import run
 from .workspace import check_dir
 
@@ -34,7 +34,7 @@ BIG_TIMEOUT = 600  # giây cho lệnh phải ghi cả cây file (worktree add, a
 
 
 async def _git(cwd: Path, *args: str, **kw) -> tuple[int, str, str]:
-    return await run(["git", "-c", "core.quotepath=off", *args], cwd, **kw)
+    return await run([*GIT, *args], cwd, **kw)
 
 
 async def repo_root(cwd: Path) -> Path:

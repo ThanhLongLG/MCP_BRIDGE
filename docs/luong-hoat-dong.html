@@ -187,6 +187,7 @@ document.getElementById('chain').innerHTML=C.map(([a,b])=>`<div><b>${a}</b><span
 const T=[
 ["codex_run_plan","plan, working_dir, sandbox, model, timeout_sec","Lưu plan, chạy codex exec, lưu báo cáo, git status","exit_code, session_id, codex_report, errors, file đổi, đường dẫn log"],
 ["codex_followup","session_id, message, working_dir, model","Chạy codex exec resume trong cùng phiên","Giống trên (không có plan_log)"],
+["codex_restore_checkpoint","working_dir, checkpoint_ref, apply","Xem trước; apply=true thì chụp hiện trạng rồi đưa file về một mốc của codex_run_team","restored, undo, restored_files, deleted_files"],
 ["codex_review_changes","working_dir, paths, max_chars","git diff HEAD và git ls-files --others, lọc file rác","diff (hoặc null + diff_stat nếu quá dài), truncated, untracked_files, ignored_junk_files"],
 ["codex_history","working_dir, limit","Đọc các file .md mới nhất trong .codex-bridge","Tên file + 500 ký tự đầu"],
 ["plan_for_codex (prompt)","task, working_dir","Sinh sẵn đoạn hướng dẫn 6 bước","Văn bản prompt để Claude làm theo"]

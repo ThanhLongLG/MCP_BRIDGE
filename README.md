@@ -134,7 +134,7 @@ implementer làm theo plan ─► tester viết test ─► server chạy verify
 
 - **implementer** (được sửa file): làm theo plan.
 - **tester** (được sửa file): chỉ được viết file test, theo cách đặt tên của dự án (`test_*.py`, `*.test.ts`, `FooTest.java`, `FooTests.cs`, thư mục `tests/` hay `*.Tests/`...), tối đa 10 test. Đụng vào file nguồn là dừng với `tester_touched_source`.
-- **reviewer** (chỉ đọc): đọc diff, kết thúc bằng `VERDICT: APPROVE` hoặc `VERDICT: CHANGES_REQUESTED`. **Chỉ chạy khi kiểm tra đã đạt**: test còn fail thì implementer sửa theo lỗi test luôn, không tốn lượt review. Diff gửi reviewer gồm cả nội dung file mới; dài quá 20.000 ký tự thì các file không đủ chỗ được liệt kê để reviewer tự mở, và trả về ở `review.diff_omitted` để Claude xem lại. Chỉ kết luận đúng `APPROVE` mới tính là duyệt. Reviewer Codex trả JSON theo schema cố định (`--output-schema`), bridge đổi lại thành dạng trên; Codex bản cũ không hỗ trợ và reviewer Gemini thì vẫn trả văn bản.
+- **reviewer** (chỉ đọc): đọc diff, kết thúc bằng `VERDICT: APPROVE` hoặc `VERDICT: CHANGES_REQUESTED`. **Chỉ chạy khi kiểm tra đã đạt**: test còn fail thì implementer sửa theo lỗi test luôn, không tốn lượt review. Diff gửi reviewer gồm cả nội dung file mới; dài quá 20.000 ký tự thì các file không đủ chỗ được liệt kê để reviewer tự mở, và trả về ở `review.diff_omitted` để Claude xem lại. File bạn đang sửa dở từ trước khi giao việc được báo riêng, để reviewer không bắt Codex bỏ chúng đi. Chỉ kết luận đúng `APPROVE` mới tính là duyệt. Reviewer Codex trả JSON theo schema cố định (`--output-schema`), bridge đổi lại thành dạng trên; Codex bản cũ không hỗ trợ và reviewer Gemini thì vẫn trả văn bản.
 - **`verify_cmd`** là một lệnh bất kỳ, exit code 0 là đạt: `pytest -q`, `npm test`, `python scripts/check.py`... Server tự chạy (không qua shell, không tốn lượt Codex) và trả 60 dòng cuối; log đầy đủ ở `.codex-bridge/*-verify-*.log`. Không dùng được `&&`, `|`: cần nhiều bước thì viết một script.
 - **`quick_verify_cmd`** (tuỳ chọn): lệnh nhanh dùng mỗi vòng (ví dụ chỉ test liên quan); đạt rồi mới chạy `verify_cmd` đầy đủ một lần ở cuối.
 
@@ -151,6 +151,13 @@ implementer làm theo plan ─► tester viết test ─► server chạy verify
 | `outside_allowed_paths` | Một vai sửa file ngoài `allowed_paths` (xem `outside_files`; không tự hoàn tác) |
 | `error` | Lỗi bất ngờ giữa chừng (xem `error`); báo cáo các bước đã chạy vẫn còn trong `steps` |
 | `implementer_failed`, `tester_failed`, `reviewer_failed`, `no_session_id` | Codex lỗi hoặc không lấy được phiên |
+
+**Quay lại khi Codex sửa hỏng:** bridge chụp thư mục trước khi Codex chạy (`checkpoint_start`) và ở đầu mỗi vòng (`rounds[i].checkpoint`). Bạn chỉ cần nói "quay lại vòng 1": Claude gọi `codex_restore_checkpoint` để xem trước file nào sẽ đổi, hỏi bạn, rồi mới làm thật (`apply=true`).
+
+- Quay lại nghĩa là mọi file trong `working_dir` về đúng từng byte như lúc chụp: chỗ sửa sau đó bị thay (kể cả chỗ bạn tự sửa), file tạo sau đó bị xoá. Bridge chụp hiện trạng trước, nên hoàn tác được bằng mốc `undo` trong kết quả.
+- Không đụng tới nhánh, commit, phần bạn đã `git add` và file bị gitignore. Mốc nằm ở `refs/codex-bridge/`: `git push` thường không đẩy lên, nhưng `git log --all` có hiện.
+- Giữ mốc của 5 lần chạy gần nhất. Không chụp khi `working_dir` (không tính file bị gitignore) quá 200 MB (kết quả có `checkpoint_error`). `codex_run_parallel` không chụp, vì mỗi việc đã có nhánh riêng.
+- Xoá hết mốc: `git for-each-ref --format="delete %(refname)" refs/codex-bridge/ | git update-ref --stdin`.
 
 Tiết kiệm lượt: tắt `write_tests` (không viết test) hoặc `review` (không review). Dù `status` là `passed`, Claude vẫn nên tự xem diff trước khi báo bạn.
 
@@ -311,6 +318,7 @@ Hook không bao giờ làm gián đoạn Claude (lỗi bị bỏ qua). File bị
 | `codex_review_changes(working_dir, paths, max_chars)` | `git diff` so với HEAD (cả thay đổi đã stage) + file mới chưa track, chỉ trong `working_dir` (đường dẫn tính theo thư mục đó) |
 | `codex_history(working_dir, limit)` | Liệt kê plan/báo cáo gần đây trong `.codex-bridge/` |
 | `codex_run_team(goal, plan, working_dir, verify_cmd, ...)` | Nhóm implementer / tester / reviewer tự lặp tới khi đạt |
+| `codex_restore_checkpoint(working_dir, checkpoint_ref, apply)` | Xem trước, rồi đưa file về một mốc của `codex_run_team` (chụp hiện trạng trước để hoàn tác được) |
 | `codex_run_parallel(tasks, working_dir, max_parallel, commit, ...)` | Nhiều việc độc lập cùng lúc, mỗi việc một worktree + nhánh `codex/<tên>` |
 | `codex_review_branch(working_dir, branch, paths, max_chars)` | Diff của một nhánh so với điểm tách khỏi HEAD, như xem một PR |
 | `codex_worktree_cleanup(working_dir, names, force)` | Gỡ worktree `codex/*` trong `<repo>.codex-wt` (giữ nhánh; worktree bạn tự tạo ở chỗ khác không bị đụng; worktree còn thay đổi chưa commit thì bỏ qua trừ khi `force`) |
@@ -348,7 +356,7 @@ Tất cả đều tuỳ chọn. Đặt bằng `-e TÊN=giá_trị` khi `claude m
 - **Lệnh kiểm tra chạy ngoài sandbox, với quyền của bạn**, trên code Codex vừa viết (test, `conftest.py`, script...). `CODEX_VERIFY_ALLOW` chỉ để tránh gọi nhầm chương trình, không phải rào bảo mật: `python`, `node`, `npx` vốn chạy được code bất kỳ. Chỉ dùng `codex_run_team` / `codex_run_parallel` có `verify_cmd` trên dự án bạn sẵn sàng chạy test.
 - Bridge coi Codex, Gemini và nội dung chúng trả về là **không tin cậy**:
   - `session_id`, tên model, tên nhánh bắt đầu bằng `-` bị từ chối, nên không thể biến thành cờ của CLI (ví dụ cờ tắt sandbox).
-  - Commit lên nhánh `codex/*` **không chạy git hook** (kể cả husky/pre-commit), vì Codex sửa được hook nằm trong repo.
+  - Mọi lệnh git của bridge (kể cả commit lên nhánh `codex/*`, `git diff`, tạo worktree) **không chạy git hook** (husky/pre-commit...), vì Codex sửa được hook nằm trong repo.
   - `.codex-bridge/` là symlink/junction thì bridge từ chối ghi log; file log là symlink thì bị bỏ qua.
   - Output của tiến trình con giữ tối đa 16 MB mỗi luồng; `timeout_sec`, `max_chars`, `limit`, `max_parallel` bị kẹp trong khoảng hợp lý.
 - **Đặt `CODEX_ALLOWED_ROOTS`**: để trống thì bridge nhận mọi thư mục.
@@ -393,7 +401,8 @@ codex_bridge/
   team.py                 vòng lặp nhiều vai và các rào chắn
   worktree.py             tạo / commit / gỡ git worktree
   parallel.py             chạy nhiều việc cùng lúc, báo file trùng
-  tools.py                8 tool MCP: chỉ ghép các phần trên
+  checkpoint.py           mốc mỗi vòng của codex_run_team: chụp và quay lại
+  tools.py                9 tool MCP: chỉ ghép các phần trên
   prompts.py              prompt plan_for_codex
   app.py                  tạo FastMCP, đăng ký tool + prompt
 tests/                    test bằng Codex/agy giả (không tốn hạn mức)

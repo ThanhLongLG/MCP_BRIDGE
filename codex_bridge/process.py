@@ -194,14 +194,17 @@ async def run(
     stdin_text: str | None = None,
     timeout: int = 60,
     on_line: Callable[[str], None] | None = None,
+    env: dict[str, str] | None = None,
 ) -> tuple[int, str, str]:
-    """`on_line`: nhận từng dòng stdout ngay khi có, để theo dõi lúc lệnh còn chạy."""
+    """`on_line`: nhận từng dòng stdout ngay khi có, để theo dõi lúc lệnh còn chạy.
+    `env`: biến môi trường thêm vào (không thay thế) môi trường của server."""
     proc = await asyncio.create_subprocess_exec(
         *cmd,
         cwd=str(cwd),
         stdin=asyncio.subprocess.PIPE if stdin_text is not None else asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
+        env={**os.environ, **env} if env else None,
         **_group_kwargs(),
     )
     try:

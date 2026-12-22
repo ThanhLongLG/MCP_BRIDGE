@@ -103,7 +103,7 @@ def relative(file_path: str, root: Path) -> str | None:
 
 def _git(root: Path, *args: str) -> tuple[int, str]:
     proc = subprocess.run(
-        ["git", "-c", "core.quotepath=off", *args],
+        ["git", "-c", "core.quotepath=off", "-c", "core.hooksPath=/dev/null", *args],
         cwd=root, capture_output=True, timeout=GIT_TIMEOUT,
         env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"},
     )
