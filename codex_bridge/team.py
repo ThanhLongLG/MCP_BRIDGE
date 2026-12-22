@@ -15,8 +15,8 @@ from pathlib import Path
 
 from .agy import agy_args, agy_exec
 from .codex import check_session_id, codex_exec, model_args
-from .config import DEFAULT_TIMEOUT, REPORT_CHARS, TEAM_MAX_CODEX_CALLS, TEAM_MAX_ROUNDS, TEAM_MAX_SEC
-from .git import changed_paths, file_hashes, fingerprint, git_summary, is_git_repo, review_diff
+from .config import DEFAULT_TIMEOUT, FILES_MAX, REPORT_CHARS, TEAM_MAX_CODEX_CALLS, TEAM_MAX_ROUNDS, TEAM_MAX_SEC
+from .git import cap, changed_paths, file_hashes, fingerprint, git_summary, is_git_repo, review_diff
 from .roles import (
     IMPLEMENTER,
     REVIEWER,
@@ -161,6 +161,9 @@ async def run_team(
                 if writes and _valid_session(res.get("session_id")):
                     out["sessions"].setdefault(role.name, res["session_id"])
                 return res
+            if reason := budget_reason():  # lượt agy vừa rồi là lượt cuối được phép
+                out["status"] = reason
+                return None
             # agy lỗi (chưa cài, hết hạn mức...): vai này dùng Codex với cài đặt chung từ đây về sau.
             out["steps"][-1]["fallback"] = "agy lỗi, chuyển sang Codex"
             agy_off.add(role.name)
@@ -200,7 +203,7 @@ async def run_team(
             out.update(await git_summary(cwd))
         out["elapsed_sec"] = round(time.monotonic() - t0)
         await viz.run_end(view_root, run_id, out["status"], codex_calls=out["codex_calls"],
-                          elapsed_sec=out["elapsed_sec"])
+                          elapsed_sec=out["elapsed_sec"], **({"error": out["error"]} if "error" in out else {}))
         return out
 
     async def body() -> dict:
@@ -213,7 +216,9 @@ async def run_team(
         # 2. Tester chỉ viết test; sửa file nguồn là dừng ngay.
         if write_tests:
             before = file_hashes(cwd, await changed_paths(cwd)) if git else {}
-            changed = ", ".join(before) or "(unknown)"
+            changed = ", ".join(list(before)[:FILES_MAX]) or "(unknown)"
+            if len(before) > FILES_MAX:
+                changed += f", ... and {len(before) - FILES_MAX} more"
             prompt = (
                 f"{TESTER.header}\n{task}\n## Files changed by the implementer\n{changed}\n\n"
                 f"## Implementer report\n{impl['codex_report']}\n"
@@ -227,7 +232,7 @@ async def run_team(
                 source = sorted(p for p in touched if not is_test_path(p))
                 if source:
                     out["status"] = "tester_touched_source"
-                    out["tester_source_files"] = source
+                    out.update(cap("tester_source_files", source))
                     return await finish()
 
         # 3. Vòng lặp: kiểm tra -> review -> sửa.
@@ -319,7 +324,14 @@ async def run_team(
         return await finish()
 
     try:
-        return await body()
+        try:
+            return await body()
+        except Exception as e:
+            if not out["steps"]:  # chưa agent nào chạy xong: không có gì để giữ, báo lỗi thẳng
+                raise
+            # Đã có báo cáo của agent (tốn lượt): trả về kèm lỗi thay vì mất hết.
+            out.update(status="error", error=f"{type(e).__name__}: {e}"[:500])
+            return await finish()
     except BaseException as e:
         await viz.run_abort(view_root, run_id, e)
         raise

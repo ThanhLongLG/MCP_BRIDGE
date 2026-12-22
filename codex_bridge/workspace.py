@@ -144,7 +144,7 @@ def list_logs(cwd: Path, limit: int) -> list[dict]:
         return []
     real = _real_files(log_dir)
     files = sorted((f for f in real if f.suffix == ".md"), reverse=True)[:limit]
-    out = [{"file": f.name, "preview": f.read_text(encoding="utf-8")[:500]} for f in files]
+    out = [{"file": f.name, "preview": f.read_text(encoding="utf-8", errors="replace")[:500]} for f in files]
     archives = sorted(a.name for a in real if a.match(ARCHIVE_GLOB))
     if archives:
         out.append({"file": "(log cũ hơn đã nén)", "preview": ", ".join(archives)})

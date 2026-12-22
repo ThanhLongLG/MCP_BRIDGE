@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from codex_bridge import team, tools
-from codex_bridge.git import changed_paths, git_summary, path_diff, review_diff
+from codex_bridge.git import changed_paths, file_diffs, git_summary, review_diff
 
 PY = Path(sys.executable).as_posix()
 CHECK = "import sys\nstate = open('app.py').read().strip()\nprint(state)\nsys.exit(state != 'v2')\n"
@@ -76,7 +76,9 @@ def test_subdir_paths_are_relative_and_scoped(repo):
     (sub / "mới.py").write_text("n\n", encoding="utf-8")
     (repo / "root.py").write_text("ngoài working_dir\n", encoding="utf-8")
     assert asyncio.run(changed_paths(sub)) == ["app.py", "mới.py"]
-    assert asyncio.run(path_diff(sub, "app.py"))[0].startswith("diff --git a/app.py b/app.py")
+    diffs = asyncio.run(file_diffs(sub))
+    assert [(p, new) for p, _, new in diffs] == [("app.py", False), ("mới.py", True)]
+    assert diffs[0][1].startswith("diff --git a/app.py b/app.py")
     assert asyncio.run(git_summary(sub))["changed_files"] == [" M app.py", "?? mới.py"]
 
     # Đường dẫn trong diff_stat dùng lại được làm `paths`.

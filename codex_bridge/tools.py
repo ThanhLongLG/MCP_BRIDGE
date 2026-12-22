@@ -155,7 +155,8 @@ async def codex_run_team(
 
     `status` cho biết vì sao dừng: passed | max_rounds_reached | stuck_no_changes |
     stuck_same_failure | tester_touched_source | verify_timeout | final_verify_failed |
-    codex_budget_exhausted | time_budget_exhausted | <role>_failed | no_session_id.
+    codex_budget_exhausted | time_budget_exhausted | <role>_failed | no_session_id |
+    error (lỗi giữa chừng, xem `error`; các bước đã chạy vẫn còn trong `steps`).
     Luôn tự xem lại `rounds` và diff trước khi báo người dùng; dù status là passed cũng vậy.
     `review.diff_omitted` trong `rounds`: file reviewer không được đưa đủ diff (quá dài), hãy tự xem kỹ.
     Trong `steps`, chỉ bước cuối và lần review cuối có `report`; các bước khác chỉ có `brief`

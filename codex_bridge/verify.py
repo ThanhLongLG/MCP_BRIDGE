@@ -16,6 +16,11 @@ from .process import run, timed_out
 from .workspace import save_log
 
 
+# npm, npx, yarn... trên Windows là file .cmd: Windows luôn chạy chúng qua cmd.exe, nơi các ký tự này
+# có nghĩa đặc biệt ("npm test & del x" sẽ chạy cả lệnh thứ hai, vượt CODEX_VERIFY_ALLOW).
+_CMD_META = set('&|<>^%"\r\n')
+
+
 def parse_cmd(cmd: str) -> list[str]:
     """Tách lệnh thành argv và kiểm tra chương trình có trong CODEX_VERIFY_ALLOW."""
     if os.name == "nt":
@@ -35,6 +40,13 @@ def parse_cmd(cmd: str) -> list[str]:
         )
     # Trên Windows, npm/npx là file .cmd: phải tìm đường dẫn đầy đủ thì mới chạy được không qua shell.
     argv[0] = shutil.which(argv[0]) or argv[0]
+    if argv[0].lower().endswith((".cmd", ".bat")):
+        bad = [a for a in argv[1:] if _CMD_META.intersection(a)]
+        if bad:
+            raise ValueError(
+                f"{bad[0]!r} có ký tự đặc biệt của cmd.exe (& | < > ^ % \"), không dùng được với {Path(argv[0]).name}. "
+                "Đưa lệnh vào một script trong package.json (hoặc file .py) rồi gọi script đó."
+            )
     return argv
 
 

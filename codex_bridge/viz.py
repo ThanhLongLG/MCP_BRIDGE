@@ -17,7 +17,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from .git import changed_paths, file_hashes, head_time, is_git_repo, path_diff, tracked_files
+from .git import changed_paths, file_diffs, file_hashes, head_time, is_git_repo, tracked_files
 from .workspace import _log_dir, clip
 
 PLAN_FILE = "plan.js"
@@ -27,6 +27,7 @@ DIFF_MAX = 8000  # ký tự diff mỗi file, để plan.js không phình to
 SIZE_MAX = 1_000_000  # ký tự cả plan.js; quá thì bỏ nội dung diff của lần sửa cũ nhất
 WHY_MAX = 300
 ACTIVITY_MAX = 30
+FILES_SHOWN = 200  # số file tối đa ghi vào trang cho mỗi lượt; nhiều hơn thì chỉ ghi còn bao nhiêu
 TEMPLATE = Path(__file__).resolve().parent.parent / "docs" / PAGE_FILE
 
 # Server có thể ghi cùng lúc (codex_run_parallel): khoá để không mất bản ghi.
@@ -211,7 +212,8 @@ async def record(cwd: Path, before: dict[str, str] | None, report: str, label: s
     try:
         after = file_hashes(cwd, await changed_paths(cwd))
         changed = sorted(p for p in set(before) | set(after) if before.get(p) != after.get(p))
-        diffs = {p: await path_diff(cwd, p) for p in changed}
+        diffs = {p: (text, new) for p, text, new in await file_diffs(cwd)}
+        hidden, changed = len(changed[FILES_SHOWN:]), changed[:FILES_SHOWN]
         purposes = files_changed(report or "")
         now = _now()
         head_ts = await head_time(plan_root or cwd)
@@ -219,7 +221,7 @@ async def record(cwd: Path, before: dict[str, str] | None, report: str, label: s
 
         def apply(plan: dict) -> None:
             for p in changed:
-                diff, new = diffs[p]
+                diff, new = diffs.get(p, ("", False))  # không có: file vừa trở lại giống HEAD
                 body = [ln for ln in diff.splitlines() if not ln.startswith(("+++", "---"))]
                 _attach(plan, {
                     "file": p, "by": "codex", "label": label, "at": now, "why": _why(p, purposes),
@@ -229,6 +231,8 @@ async def record(cwd: Path, before: dict[str, str] | None, report: str, label: s
                 }, head_ts)
                 plan["touched"] = [p] + [f for f in plan.get("touched", []) if f != p]
                 plan.setdefault("activity", []).insert(0, {"at": now, "file": p, "tool": f"Codex ({label})"})
+            if hidden:
+                plan.setdefault("activity", []).insert(0, {"at": now, "file": f"… và {hidden} file khác", "tool": f"Codex ({label})"})
             plan["activity"] = plan.get("activity", [])[:ACTIVITY_MAX]
             if tree:
                 plan["tree"] = tree

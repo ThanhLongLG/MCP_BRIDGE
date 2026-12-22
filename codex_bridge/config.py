@@ -29,6 +29,7 @@ LOG_KEEP = int(os.environ.get("CODEX_LOG_KEEP", "50"))
 LOG_MAX_MB = float(os.environ.get("CODEX_LOG_MAX_MB", "50"))
 # Giới hạn những gì trả về cho Claude (mỗi ký tự đều vào ngữ cảnh của Claude).
 REPORT_CHARS = 2000  # mỗi báo cáo Codex; bản đầy đủ nằm trong log
+FILES_MAX = 100  # số file tối đa trong mỗi danh sách trả về (Codex tạo hàng nghìn file cũng không tràn ngữ cảnh)
 DIFF_CHARS = 12000  # diff dài hơn thì codex_review_* chỉ trả thống kê, Claude xem tiếp theo `paths`
 
 # Phần mở đầu gắn vào mỗi plan để Codex biết vai trò và định dạng báo cáo.

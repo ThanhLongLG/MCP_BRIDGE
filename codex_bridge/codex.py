@@ -27,9 +27,10 @@ def parse_jsonl(stdout: str) -> tuple[str | None, list[str]]:
         if etype in ("thread.started", "session.created") and not session_id:
             session_id = ev.get("thread_id") or ev.get("session_id")
         if etype in ("error", "turn.failed"):
-            msg = ev.get("message") or (ev.get("error") or {}).get("message")
+            err = ev.get("error")  # thường là {"message": ...}, nhưng có thể là chuỗi
+            msg = ev.get("message") or (err.get("message") if isinstance(err, dict) else err)
             if msg:
-                errors.append(msg)
+                errors.append(str(msg))
     return session_id, errors
 
 
@@ -87,7 +88,7 @@ async def codex_exec(
 
         code, stdout, stderr = await run(cmd, cwd, stdin_text=prompt, timeout=timeout)
         session_id, errors = parse_jsonl(stdout)
-        final = last_msg_file.read_text(encoding="utf-8") if last_msg_file.exists() else ""
+        final = last_msg_file.read_text(encoding="utf-8", errors="replace") if last_msg_file.exists() else ""
 
     result = {
         "exit_code": code,

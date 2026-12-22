@@ -99,7 +99,10 @@ async def agy_exec(
     except OSError as e:  # chưa cài agy
         code, stdout, stderr = 127, "", f"Không chạy được agy ({AGY_BIN}): {e}"
     res = parse_result(stdout)
-    ok = code == 0 and res.get("status") == "SUCCESS" and bool(res.get("response", "").strip())
+    response = res.get("response")
+    if not isinstance(response, str):  # null khi agy dừng mà không trả lời
+        response = ""
+    ok = code == 0 and res.get("status") == "SUCCESS" and bool(response.strip())
     errors = [res["error"]] if res.get("error") else []
     if not ok and not errors:
         errors = [f"agy không trả lời (exit {code}, status={res.get('status')!r})"]
@@ -113,7 +116,7 @@ async def agy_exec(
     out = {
         "exit_code": 0 if ok else (code or 1),
         "session_id": res.get("conversation_id"),
-        "codex_report": res.get("response") or "(agy không trả về câu trả lời)",
+        "codex_report": response or "(agy không trả về câu trả lời)",
         "errors": errors,
         "stderr_tail": stderr[-2000:] if not ok else "",
         "engine": "agy",
