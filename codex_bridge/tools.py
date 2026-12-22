@@ -115,7 +115,7 @@ async def codex_review_changes(
     Diff ngắn hơn `max_chars` thì trả nguyên. Dài hơn thì `diff` = null và chỉ có `diff_stat`
     (file nào đổi bao nhiêu dòng): khi đó gọi lại với `paths` = vài file quan trọng nhất mỗi lần,
     thay vì tăng `max_chars`, để đỡ tốn ngữ cảnh. Nội dung file mới chưa track không nằm trong diff:
-    đọc trực tiếp nếu cần.
+    đọc trực tiếp nếu cần. Chỉ xem thay đổi bên trong `working_dir`; mọi đường dẫn tính theo thư mục đó.
     """
     return await git_diff(check_dir(working_dir), _chars(max_chars), paths=paths, overflow="stat")
 
@@ -157,6 +157,7 @@ async def codex_run_team(
     stuck_same_failure | tester_touched_source | verify_timeout | final_verify_failed |
     codex_budget_exhausted | time_budget_exhausted | <role>_failed | no_session_id.
     Luôn tự xem lại `rounds` và diff trước khi báo người dùng; dù status là passed cũng vậy.
+    `review.diff_omitted` trong `rounds`: file reviewer không được đưa đủ diff (quá dài), hãy tự xem kỹ.
     Trong `steps`, chỉ bước cuối và lần review cuối có `report`; các bước khác chỉ có `brief`
     (mục câu hỏi/lỗi của báo cáo), bản đầy đủ ở `report_log`.
     Model và mức suy luận: bỏ trống = dùng mặc định của Codex (model mới nhất, effort trong cấu hình

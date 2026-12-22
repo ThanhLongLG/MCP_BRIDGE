@@ -134,7 +134,7 @@ implementer làm theo plan ─► tester viết test ─► server chạy verify
 
 - **implementer** (được sửa file): làm theo plan.
 - **tester** (được sửa file): chỉ được viết file test (`test_*`, `*.test.*`, thư mục `tests/`...), tối đa 10 test. Đụng vào file nguồn là dừng với `tester_touched_source`.
-- **reviewer** (chỉ đọc): đọc diff, kết thúc bằng `VERDICT: APPROVE` hoặc `VERDICT: CHANGES_REQUESTED`. **Chỉ chạy khi kiểm tra đã đạt**: test còn fail thì implementer sửa theo lỗi test luôn, không tốn lượt review.
+- **reviewer** (chỉ đọc): đọc diff, kết thúc bằng `VERDICT: APPROVE` hoặc `VERDICT: CHANGES_REQUESTED`. **Chỉ chạy khi kiểm tra đã đạt**: test còn fail thì implementer sửa theo lỗi test luôn, không tốn lượt review. Diff gửi reviewer gồm cả nội dung file mới; dài quá 20.000 ký tự thì các file không đủ chỗ được liệt kê để reviewer tự mở, và trả về ở `review.diff_omitted` để Claude xem lại. Chỉ kết luận đúng `APPROVE` mới tính là duyệt.
 - **`verify_cmd`** là một lệnh bất kỳ, exit code 0 là đạt: `pytest -q`, `npm test`, `python scripts/check.py`... Server tự chạy (không qua shell, không tốn lượt Codex) và trả 60 dòng cuối; log đầy đủ ở `.codex-bridge/*-verify-*.log`. Không dùng được `&&`, `|`: cần nhiều bước thì viết một script.
 - **`quick_verify_cmd`** (tuỳ chọn): lệnh nhanh dùng mỗi vòng (ví dụ chỉ test liên quan); đạt rồi mới chạy `verify_cmd` đầy đủ một lần ở cuối.
 
@@ -303,7 +303,7 @@ Hook không bao giờ làm gián đoạn Claude (lỗi bị bỏ qua). File bị
 |---|---|
 | `codex_run_plan(plan, working_dir, sandbox, model, reasoning_effort, timeout_sec)` | Giao một plan cho Codex, chờ xong, trả báo cáo + `session_id` + file đã đổi |
 | `codex_followup(session_id, message, working_dir, ...)` | Nhắn tiếp trong cùng phiên Codex (sửa lỗi, trả lời câu hỏi) |
-| `codex_review_changes(working_dir, paths, max_chars)` | `git diff` so với HEAD (cả thay đổi đã stage) + file mới chưa track |
+| `codex_review_changes(working_dir, paths, max_chars)` | `git diff` so với HEAD (cả thay đổi đã stage) + file mới chưa track, chỉ trong `working_dir` (đường dẫn tính theo thư mục đó) |
 | `codex_history(working_dir, limit)` | Liệt kê plan/báo cáo gần đây trong `.codex-bridge/` |
 | `codex_run_team(goal, plan, working_dir, verify_cmd, ...)` | Nhóm implementer / tester / reviewer tự lặp tới khi đạt |
 | `codex_run_parallel(tasks, working_dir, max_parallel, commit, ...)` | Nhiều việc độc lập cùng lúc, mỗi việc một worktree + nhánh `codex/<tên>` |

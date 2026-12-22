@@ -5,6 +5,7 @@ Lời dặn (header) viết bằng tiếng Anh vì gửi cho Codex, giống PLAN
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Literal
 
@@ -100,11 +101,15 @@ ROLES = {r.name: r for r in (IMPLEMENTER, TESTER, REVIEWER)}
 
 
 def reviewer_approved(report: str) -> bool | None:
-    """True/False theo dòng VERDICT cuối cùng; None nếu reviewer không ghi VERDICT."""
+    """True/False theo dòng VERDICT cuối cùng; None nếu reviewer không ghi VERDICT.
+
+    Bỏ qua ký tự trang trí (`**VERDICT: APPROVE**`, `## VERDICT: ...`). Chỉ duyệt khi kết luận đúng là
+    APPROVE/APPROVED: "NOT APPROVED", "DISAPPROVE", "APPROVE after fixing X" đều là chưa duyệt.
+    """
     for line in reversed(report.strip().splitlines()):
-        line = line.strip().upper()
-        if line.startswith("VERDICT:"):
-            return "APPROVE" in line and "CHANGES" not in line
+        words = re.findall(r"[A-Z]+", line.upper())
+        if words[:1] == ["VERDICT"] and len(words) > 1:
+            return words[1:] in (["APPROVE"], ["APPROVED"])
     return None
 
 
