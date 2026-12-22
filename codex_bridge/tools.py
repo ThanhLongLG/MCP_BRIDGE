@@ -201,8 +201,10 @@ async def codex_run_parallel(
 
     Chỉ dùng khi các việc không sửa chung file (ví dụ module khác nhau); việc phụ thuộc nhau thì
     chạy tuần tự bằng codex_run_plan/codex_run_team. Worktree tạo từ HEAD (commit cuối) của repo,
-    đặt cạnh repo ở `<repo>.codex-wt/<tên>`. Mỗi việc có `verify_cmd` thì chạy bằng nhóm vai như
-    codex_run_team, không có thì một implementer (Codex, hoặc agy nếu role_settings chọn). Tối đa `max_parallel` Codex cùng lúc; tất cả dùng chung
+    đặt cạnh repo ở `<repo>.codex-wt/<tên>`. `working_dir` là thư mục con thì Codex và `verify_cmd` chạy
+    trong đúng thư mục con đó của worktree, và chỉ thay đổi trong đó được commit.
+    Mỗi việc có `verify_cmd` thì chạy bằng nhóm vai như codex_run_team, không có thì một implementer
+    (Codex, hoặc agy nếu role_settings chọn). Tối đa `max_parallel` Codex cùng lúc; tất cả dùng chung
     hạn mức của tài khoản. Với commit=True, kết quả mỗi việc được commit lên nhánh riêng của nó.
 
     Mỗi việc trả `brief` (mục câu hỏi/lỗi trong báo cáo của Codex), bản đầy đủ ở `report_log`.
@@ -235,21 +237,25 @@ async def codex_review_branch(
 
 
 async def codex_worktree_cleanup(working_dir: str, names: list[str] | None = None, force: bool = False) -> dict:
-    """Gỡ các worktree codex/* của repo (mặc định tất cả, hoặc theo `names`). GIỮ NGUYÊN các nhánh.
+    """Gỡ các worktree do codex_run_parallel tạo (mặc định tất cả, hoặc theo `names`). GIỮ NGUYÊN các nhánh.
+    Worktree codex/* nằm ngoài `<repo>.codex-wt` là của người dùng: luôn bỏ qua, kể cả force=True.
 
     Worktree còn thay đổi chưa commit sẽ bị bỏ qua, trừ khi force=True (mất các thay đổi đó).
     Xoá nhánh sau khi đã merge hoặc bỏ thì người dùng tự làm: `git branch -d codex/<tên>`.
     """
     repo = await wt.repo_root(check_dir(working_dir))
     wanted = {wt.BRANCH_PREFIX + wt.slug(n) for n in names} if names else None
+    parent = wt.wt_home(repo)
     removed, skipped = [], []
     for item in await wt.list_codex_worktrees(repo):
         if wanted is not None and item["branch"] not in wanted:
             continue
-        ok, err = await wt.remove(repo, item["path"], force=force)
+        if item.pop("ours"):
+            ok, err = await wt.remove(repo, item["path"], force=force)
+        else:
+            ok, err = False, f"Không do codex-bridge tạo (nằm ngoài {parent}): để người dùng tự gỡ."
         (removed if ok else skipped).append({**item, **({} if ok else {"reason": err})})
     await wt.run(["git", "worktree", "prune"], repo)
-    parent = repo.parent / f"{repo.name}{wt.WT_SUFFIX}"
     if parent.is_dir() and not any(parent.iterdir()):
         parent.rmdir()  # không còn worktree nào: bỏ luôn thư mục <repo>.codex-wt rỗng
     return {"removed": removed, "skipped": skipped}

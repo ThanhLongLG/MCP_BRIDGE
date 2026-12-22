@@ -13,6 +13,7 @@ from pathlib import Path
 
 from .git import changed_paths
 from .process import run
+from .workspace import check_dir
 
 WT_SUFFIX = ".codex-wt"
 BRANCH_PREFIX = "codex/"
@@ -36,7 +37,8 @@ async def repo_root(cwd: Path) -> Path:
     code, out, _ = await _git(cwd, "rev-parse", "--show-toplevel")
     if code != 0:
         raise ValueError(f"{cwd} không phải git repo: chạy song song cần git.")
-    return Path(out.strip()).resolve()
+    # Worktree, commit và diff nhánh là việc của CẢ repo: working_dir được phép chưa đủ, gốc repo cũng phải được phép.
+    return check_dir(out.strip())
 
 
 async def head_commit(repo: Path) -> str:
@@ -46,8 +48,18 @@ async def head_commit(repo: Path) -> str:
     return out.strip()
 
 
+async def has_dir(repo: Path, commit: str, path: str) -> bool:
+    """Thư mục `path` (theo gốc repo) có trong `commit` không."""
+    code, out, _ = await _git(repo, "cat-file", "-t", f"{commit}:{path}")
+    return code == 0 and out.strip() == "tree"
+
+
+def wt_home(repo: Path) -> Path:
+    return repo.parent / f"{repo.name}{WT_SUFFIX}"
+
+
 def wt_path(repo: Path, name: str) -> Path:
-    return repo.parent / f"{repo.name}{WT_SUFFIX}" / slug(name)
+    return wt_home(repo) / slug(name)
 
 
 async def create(repo: Path, name: str, base: str) -> tuple[Path, str]:
@@ -58,10 +70,21 @@ async def create(repo: Path, name: str, base: str) -> tuple[Path, str]:
     code, _, _ = await _git(repo, "show-ref", "--verify", "--quiet", f"refs/heads/{branch}")
     if code == 0:
         raise ValueError(f"Nhánh {branch} đã tồn tại: merge/xoá nhánh đó hoặc đổi tên việc.")
-    code, _, err = await _git(repo, "worktree", "add", "-b", branch, str(path), base)
-    if code != 0:
-        raise RuntimeError(f"git worktree add thất bại: {err.strip()}")
+    try:
+        code, _, err = await _git(repo, "worktree", "add", "-b", branch, str(path), base)
+        if code != 0:
+            raise RuntimeError(f"git worktree add thất bại: {err.strip()}")
+    except BaseException:  # kể cả bị huỷ: git có thể đã tạo nhánh trước khi dừng
+        await discard(repo, path, branch)
+        raise
     return path, branch
+
+
+async def discard(repo: Path, path: Path, branch: str) -> None:
+    """Bỏ worktree VÀ nhánh. Chỉ dùng cho cái vừa được `create` tạo, chưa có việc nào chạy trong đó."""
+    await _git(repo, "worktree", "remove", "--force", "--force", str(path))  # hai lần: gỡ cả worktree đang khoá
+    await _git(repo, "worktree", "prune")
+    await _git(repo, "branch", "-D", branch)
 
 
 async def commit_all(wt: Path, message: str) -> str | None:
@@ -86,13 +109,19 @@ async def commit_all(wt: Path, message: str) -> str | None:
 
 
 async def list_codex_worktrees(repo: Path) -> list[dict]:
-    """Các worktree đang mở trên nhánh codex/* của repo."""
+    """Các worktree đang mở trên nhánh codex/* của repo.
+
+    `ours`: nằm trong `<repo>.codex-wt/`, tức do bridge tạo. Nhánh codex/* ở chỗ khác là của người dùng
+    hoặc công cụ khác (chính app Codex cũng đặt tên nhánh codex/...).
+    """
     _, out, _ = await _git(repo, "worktree", "list", "--porcelain")
     items, cur = [], {}
+    home = wt_home(repo).resolve()
     for line in out.splitlines() + [""]:
         if not line:
             if cur.get("branch", "").startswith("refs/heads/" + BRANCH_PREFIX):
-                items.append({"path": cur["worktree"], "branch": cur["branch"].removeprefix("refs/heads/")})
+                items.append({"path": cur["worktree"], "branch": cur["branch"].removeprefix("refs/heads/"),
+                              "ours": Path(cur["worktree"]).resolve().parent == home})
             cur = {}
         elif " " in line:
             k, v = line.split(" ", 1)

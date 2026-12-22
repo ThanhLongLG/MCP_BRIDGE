@@ -36,8 +36,8 @@ class ParallelTask(BaseModel):
 
 async def _single(
     t: ParallelTask,
-    path: Path,
-    repo: Path,
+    work: Path,
+    cwd: Path,
     model: str | None,
     effort: str | None,
     role_settings: dict | None,
@@ -46,27 +46,28 @@ async def _single(
 ) -> dict:
     """Việc không có verify_cmd: một lượt implementer. engine=agy thì agy sửa file, lỗi thì chuyển Codex.
 
+    `work`: nơi agent chạy (trong worktree). `cwd`: working_dir của người dùng, nơi có trang plan-view.
     Ghi số lượt (`codex_calls`, `agy_calls`), `engine` và `fallback` vào `item`.
     """
     prompt = PLAN_HEADER + t.plan
-    before = await viz.snapshot(path)
+    before = await viz.snapshot(work)
     item["codex_calls"] = 0
     if pick_engine("implementer", role_settings) == "agy":
         m, e = pick_settings("implementer", role_settings, model, effort)
-        res = await agy_exec(prompt, path, m, timeout_sec, effort=e, writes=True)
+        res = await agy_exec(prompt, work, m, timeout_sec, effort=e, writes=True)
         item.update(agy_calls=1, engine="agy")
         if res["exit_code"] == 0:
-            await viz.record(path, before, res["codex_report"], f"việc {t.name} (agy)", plan_root=repo)
+            await viz.record(work, before, res["codex_report"], f"việc {t.name} (agy)", plan_root=cwd)
             return res
         # agy lỗi: chạy Codex với cài đặt chung (model agy không được đưa sang Codex).
         item.update(fallback="agy lỗi, chuyển sang Codex", agy_errors=res["errors"])
-        before = await viz.snapshot(path)
+        before = await viz.snapshot(work)
     codex_settings = role_settings if pick_engine("implementer", role_settings) == "codex" else None
     m, e = pick_settings("implementer", codex_settings, model, effort)
-    res = await codex_exec(prompt, path, "workspace-write", m, timeout_sec, effort=e)
+    res = await codex_exec(prompt, work, "workspace-write", m, timeout_sec, effort=e)
     item["codex_calls"] = 1
     # Ghi trước khi commit: sau commit diff so với HEAD sẽ rỗng.
-    await viz.record(path, before, res["codex_report"], f"việc {t.name}", plan_root=repo)
+    await viz.record(work, before, res["codex_report"], f"việc {t.name}", plan_root=cwd)
     return res
 
 
@@ -95,6 +96,10 @@ async def run_parallel(
 
     repo = await wt.repo_root(cwd)
     base = await wt.head_commit(repo)
+    # working_dir là thư mục con (vd. backend/): agent và verify_cmd chạy ở đúng thư mục con đó của worktree.
+    sub = cwd.resolve().relative_to(repo)
+    if sub.parts and not await wt.has_dir(repo, base, sub.as_posix()):
+        raise ValueError(f"Thư mục {sub.as_posix()} chưa có trong commit cuối nên worktree sẽ không có nó: hãy commit trước.")
     warnings = []
     if await changed_paths(repo):
         warnings.append(
@@ -107,36 +112,37 @@ async def run_parallel(
         for t in tasks:
             path, branch = await wt.create(repo, t.name, base)
             made.append((t, path, branch))
-    except Exception:
-        for _, path, _ in made:
-            await wt.remove(repo, str(path), force=True)
+    except BaseException:  # bỏ cả nhánh vừa tạo, nếu không lần gọi lại sẽ báo "Nhánh đã tồn tại"
+        for _, path, branch in made:
+            await wt.discard(repo, path, branch)
         raise
 
     sem = asyncio.Semaphore(max(1, max_parallel))
     t0 = time.monotonic()
-    run_id = await viz.run_start(repo, "codex_run_parallel", f"{len(tasks)} việc song song")
+    run_id = await viz.run_start(cwd, "codex_run_parallel", f"{len(tasks)} việc song song")
     for t, _, branch in made:  # việc chưa tới lượt (vượt max_parallel) hiện "đang chờ"
-        await viz.run_event(repo, run_id, f"task-{wt.slug(t.name)}", t.name, "wait", branch=branch)
+        await viz.run_event(cwd, run_id, f"task-{wt.slug(t.name)}", t.name, "wait", branch=branch)
 
     async def one(t: ParallelTask, path: Path, branch: str) -> dict:
         item = {"name": t.name, "branch": branch, "worktree": str(path)}
         key = f"task-{wt.slug(t.name)}"
+        work = path / sub
         async with sem:
             started = time.monotonic()
-            await viz.run_event(repo, run_id, key, t.name, "running", branch=branch)
+            await viz.run_event(cwd, run_id, key, t.name, "running", branch=branch)
             try:
                 if t.verify_cmd:
                     res = await run_team(
                         t.goal or t.name,
                         t.plan,
-                        path,
+                        work,
                         t.verify_cmd,
                         quick_verify_cmd=t.quick_verify_cmd,
                         model=model,
                         timeout_sec=timeout_sec,
                         reasoning_effort=reasoning_effort,
                         role_settings=role_settings,
-                        plan_root=repo,
+                        plan_root=cwd,
                     )
                     item.update(
                         status=res["status"],
@@ -146,7 +152,7 @@ async def run_parallel(
                         rounds=len(res["rounds"]),
                     )
                 else:
-                    res = await _single(t, path, repo, model, reasoning_effort, role_settings, timeout_sec, item)
+                    res = await _single(t, work, cwd, model, reasoning_effort, role_settings, timeout_sec, item)
                     item.update(
                         status="done" if res["exit_code"] == 0 else "codex_failed",
                         session_id=res["session_id"],
@@ -154,11 +160,11 @@ async def run_parallel(
                         **({"errors": res["errors"]} if res["errors"] else {}),
                         **({"stderr_tail": res["stderr_tail"]} if res["stderr_tail"] else {}),
                     )
-                item["report_log"] = save_log(repo, f"parallel-{wt.slug(t.name)}-report", item.get("report", ""))
+                item["report_log"] = save_log(cwd, f"parallel-{wt.slug(t.name)}-report", item.get("report", ""))
                 # Chỉ trả mục câu hỏi/lỗi; Claude xem kỹ bằng codex_review_branch, bản đầy đủ ở report_log.
                 item["brief"] = brief(item.pop("report", ""))
                 if commit:
-                    sha = await wt.commit_all(path, f"chore(codex): {t.name}")
+                    sha = await wt.commit_all(work, f"chore(codex): {t.name}")
                     item["commit"] = sha
                     item["files"] = await branch_files(repo, base, branch) if sha else []
                 else:
@@ -167,17 +173,17 @@ async def run_parallel(
                 item.update(status="error", error=f"{type(e).__name__}: {e}")
             item["elapsed_sec"] = round(time.monotonic() - started)
             ok = item["status"] in ("done", "passed")
-            await viz.run_event(repo, run_id, key, t.name, "ok" if ok else "fail",
+            await viz.run_event(cwd, run_id, key, t.name, "ok" if ok else "fail",
                                 item.get("error") or item.get("brief", ""), branch=branch, status=item["status"])
         return item
 
     try:  # từng việc đã tự bắt lỗi; còn lại là bị huỷ giữa chừng: vẫn đóng lần chạy trên trang
         results = await asyncio.gather(*(one(*m) for m in made))
     except BaseException as e:
-        await viz.run_abort(repo, run_id, e)
+        await viz.run_abort(cwd, run_id, e)
         raise
     failed = sum(r["status"] not in ("done", "passed") for r in results)
-    await viz.run_end(repo, run_id, "done" if not failed else f"{failed}/{len(results)} việc chưa đạt",
+    await viz.run_end(cwd, run_id, "done" if not failed else f"{failed}/{len(results)} việc chưa đạt",
                       codex_calls=sum(r.get("codex_calls", 0) for r in results),
                       elapsed_sec=round(time.monotonic() - t0))
 
@@ -189,7 +195,7 @@ async def run_parallel(
     if overlap:
         warnings.append("Nhiều việc cùng sửa một file: merge các nhánh này có thể bị xung đột.")
 
-    page = repo / LOG_DIR_NAME / viz.PAGE_FILE
+    page = cwd / LOG_DIR_NAME / viz.PAGE_FILE
     return {
         "repo": str(repo),
         "base": base,

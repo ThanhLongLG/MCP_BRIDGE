@@ -164,6 +164,7 @@ ban-hang.codex-wt/xuat-csv/    nhánh codex/xuat-csv   ◄── Codex 2 ┘ (m�
 - Worktree tạo từ commit cuối (HEAD): thay đổi chưa commit ở thư mục chính **không** có trong đó (server sẽ cảnh báo). Repo phải có ít nhất một commit.
 - Việc có `verify_cmd` thì chạy bằng nhóm vai như trên; không có thì một implementer (Codex, hoặc Gemini nếu bạn chọn `engine: "agy"` cho implementer).
 - Kết quả mỗi việc được commit lên nhánh riêng (`chore(codex): <tên>`). `overlapping_files` báo file bị nhiều việc cùng sửa (dễ xung đột khi merge).
+- `working_dir` là thư mục con (ví dụ `backend/` trong monorepo) thì Codex và `verify_cmd` chạy trong đúng thư mục con đó của worktree, và chỉ thay đổi trong đó được commit. Vì worktree là bản sao cả repo, `CODEX_ALLOWED_ROOTS` phải chứa **gốc repo**, không chỉ thư mục con.
 - **Server không bao giờ merge.** Quy trình sau đó: Claude review từng nhánh bằng `codex_review_branch` → hỏi bạn → bạn (hoặc Claude, khi được phép) merge → `codex_worktree_cleanup` gỡ worktree (nhánh vẫn giữ; xoá bằng `git branch -d codex/<tên>` khi không cần).
 - Song song **nhanh hơn nhưng không rẻ hơn**: các Codex dùng chung hạn mức tài khoản.
 
@@ -308,7 +309,7 @@ Hook không bao giờ làm gián đoạn Claude (lỗi bị bỏ qua). File bị
 | `codex_run_team(goal, plan, working_dir, verify_cmd, ...)` | Nhóm implementer / tester / reviewer tự lặp tới khi đạt |
 | `codex_run_parallel(tasks, working_dir, max_parallel, commit, ...)` | Nhiều việc độc lập cùng lúc, mỗi việc một worktree + nhánh `codex/<tên>` |
 | `codex_review_branch(working_dir, branch, paths, max_chars)` | Diff của một nhánh so với điểm tách khỏi HEAD, như xem một PR |
-| `codex_worktree_cleanup(working_dir, names, force)` | Gỡ worktree `codex/*` (giữ nhánh; worktree còn thay đổi chưa commit thì bỏ qua trừ khi `force`) |
+| `codex_worktree_cleanup(working_dir, names, force)` | Gỡ worktree `codex/*` trong `<repo>.codex-wt` (giữ nhánh; worktree bạn tự tạo ở chỗ khác không bị đụng; worktree còn thay đổi chưa commit thì bỏ qua trừ khi `force`) |
 | Prompt `plan_for_codex(task, working_dir)` | Quy trình mẫu: đọc code → plan → giao → review → sửa → tóm tắt |
 
 ---
