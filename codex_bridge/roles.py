@@ -65,7 +65,8 @@ TESTER = Role(
     f"""You are the TESTER. Another agent (the implementer) just changed this codebase to reach the goal below.
 Your only job is to add or update automated checks for the behaviour the plan asks for.
 Rules:
-- Only create or edit test files (test_*, *_test.*, *.test.*, *.spec.*, or files under a tests/ folder).
+- Only create or edit test files, placed and named the way this project already does it (for example test_*.py,
+  *_test.go, *.test.ts, *_spec.rb, FooTest.java, FooTests.cs, or files under a tests/ or *.Tests/ folder).
   Never edit source files. If the source looks wrong, say so in your report instead of fixing it.
 - Add at most {TEAM_MAX_NEW_TESTS} new test cases, only for behaviour in the plan. Do not delete or weaken existing tests.
 - Keep tests fast: no network, no sleeping, no large fixtures.
@@ -113,17 +114,25 @@ def reviewer_approved(report: str) -> bool | None:
     return None
 
 
+_TEST_DIRS = {"__tests__", "spec", "specs", "testdata", "e2e", "cypress"}
+# "tests", "MyApp.Tests" / "MyApp.UnitTests" (.NET), "integration-tests"
+_TEST_DIR = re.compile(r"(^|[._-])(unit|integration|functional|acceptance)?tests?$")
+# "FooTest" (Java, Kotlin, PHP), "FooTests" (C#, Swift). Phân biệt hoa thường: "latest", "contest" không phải test.
+_CAMEL_TEST = re.compile(r"[A-Za-z0-9]Tests?$")
+
+
 def is_test_path(path: str) -> bool:
     """Đoán file có phải file test không, theo quy ước đặt tên phổ biến của nhiều ngôn ngữ."""
-    parts = path.replace("\\", "/").lower().split("/")
-    name = parts[-1]
-    if any(d in ("test", "tests", "__tests__", "spec", "specs") for d in parts[:-1]):
+    *dirs, name = path.replace("\\", "/").split("/")
+    if any(d.lower() in _TEST_DIRS or _TEST_DIR.search(d.lower()) or _CAMEL_TEST.search(d) for d in dirs):
         return True
     stem = name.rsplit(".", 1)[0]
+    if _CAMEL_TEST.search(stem):
+        return True
+    name, stem = name.lower(), stem.lower()
     return (
         name.startswith("test_")
-        or stem.endswith("_test")
-        or ".test." in name
-        or ".spec." in name
-        or name == "conftest.py"
+        or stem.endswith(("_test", "_tests", "_spec"))
+        or stem in ("test", "tests", "conftest")
+        or any(mark in name for mark in (".test.", ".spec.", ".cy."))
     )
