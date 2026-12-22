@@ -39,7 +39,7 @@ def fake_codex(monkeypatch, act) -> list[str]:
     """`act(prompt, cwd, lượt)` sửa file và trả báo cáo; trả về danh sách prompt đã gửi."""
     prompts: list[str] = []
 
-    async def fake(prompt, cwd, sandbox, model, timeout, resume_session=None, effort=None):
+    async def fake(prompt, cwd, sandbox, model, timeout, resume_session=None, effort=None, schema=None):
         prompts.append(prompt)
         report = act(prompt, cwd, len(prompts)) or "## Done\n- ok"
         return {"exit_code": 0, "session_id": "s", "codex_report": report, "errors": [], "stderr_tail": ""}

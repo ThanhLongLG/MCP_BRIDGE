@@ -49,7 +49,7 @@ class FakeCodex:
         self.cwd, self.queues, self.calls = cwd, {k: list(v) for k, v in queues.items()}, []
         self.settings = []
 
-    async def __call__(self, prompt, cwd, sandbox, model, timeout, resume_session=None, effort=None):
+    async def __call__(self, prompt, cwd, sandbox, model, timeout, resume_session=None, effort=None, schema=None):
         if prompt.startswith("You are the TESTER"):
             role = "tester"
         elif prompt.startswith("You are the REVIEWER"):

@@ -57,7 +57,7 @@ def _edits(plan: dict) -> dict[str, dict]:
     return {e["file"]: e for e in found}
 
 
-async def fake_writer(prompt, cwd, sandbox, model, timeout, resume_session=None, effort=None):
+async def fake_writer(prompt, cwd, sandbox, model, timeout, resume_session=None, effort=None, schema=None):
     (Path(cwd) / "a.py").write_text("x = 2\n")
     (Path(cwd) / "new.py").write_text("print('hi')\n")
     return {"exit_code": 0, "session_id": "s", "codex_report": REPORT, "errors": [], "stderr_tail": ""}
@@ -113,7 +113,7 @@ def test_read_only_and_non_git_show_progress_but_no_edits(repo, tmp_path, monkey
 def test_run_plan_shows_running_from_the_start(repo, monkeypatch):
     seen = {}
 
-    async def fake(prompt, cwd, sandbox, model, timeout, resume_session=None, effort=None):
+    async def fake(prompt, cwd, sandbox, model, timeout, resume_session=None, effort=None, schema=None):
         seen["page"] = (repo / ".codex-bridge" / "plan-view.html").is_file()
         seen["run"] = _run0(repo)
         return await fake_writer(prompt, cwd, sandbox, model, timeout)
@@ -229,7 +229,7 @@ def test_followup_records_with_its_label(repo, monkeypatch):
 
 
 def test_team_records_writer_roles_only(repo, monkeypatch):
-    async def fake(prompt, cwd, sandbox, model, timeout, resume_session=None, effort=None):
+    async def fake(prompt, cwd, sandbox, model, timeout, resume_session=None, effort=None, schema=None):
         if prompt.startswith("You are the TESTER"):
             (Path(cwd) / "test_a.py").write_text("def test_a(): pass\n")
             report = "## Files changed\n- test_a.py: test cho a\n"
@@ -259,7 +259,7 @@ def test_team_progress_shows_rounds_verify_output_and_verdict(repo, monkeypatch)
     )
     seen = []
 
-    async def fake(prompt, cwd, sandbox, model, timeout, resume_session=None, effort=None):
+    async def fake(prompt, cwd, sandbox, model, timeout, resume_session=None, effort=None, schema=None):
         # Lúc Codex đang chạy, trang phải thấy đúng vai này ở trạng thái "running".
         seen.append([(e["key"], e["state"]) for e in _run0(repo)["events"] if e["state"] == "running"])
         if prompt.startswith("You are the REVIEWER"):
@@ -310,7 +310,7 @@ def test_progress_noop_without_run_id(repo):
 
 
 def test_parallel_records_into_main_repo_before_commit(repo, monkeypatch):
-    async def fake(prompt, cwd, sandbox, model, timeout, resume_session=None, effort=None):
+    async def fake(prompt, cwd, sandbox, model, timeout, resume_session=None, effort=None, schema=None):
         (Path(cwd) / "c.py").write_text("z = 1\n")
         return {"exit_code": 0, "session_id": "s", "codex_report": "## Files changed\n- c.py: thêm c\n",
                 "errors": [], "stderr_tail": ""}
