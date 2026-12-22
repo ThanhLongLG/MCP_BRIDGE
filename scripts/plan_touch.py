@@ -207,19 +207,19 @@ def record(event: dict, root: Path, now: str) -> bool:
     if archive_if_stale(root, plan_path):
         return False  # việc trước đã xong; chờ Claude viết kế hoạch mới
 
+    # Chạy git trước, đọc plan.js sau: server có thể đang ghi tiến độ vào cùng file mỗi vài giây.
+    diff, head_ts = file_diff(root, rel), head_time(root)
+    tree = None if "tree" in load(plan_path) else project_tree(root)  # server làm mới mỗi khi Codex chạy
     plan = load(plan_path)
     touched = [f for f in plan.get("touched", []) if f != rel]
     plan["touched"] = [rel] + touched
     activity = plan.get("activity", [])
     activity.insert(0, {"at": now, "file": rel, "tool": str(event.get("tool_name", ""))})
     plan["activity"] = activity[:ACTIVITY_MAX]
-    diff = file_diff(root, rel)
     if diff is not None:
-        _attach(plan, {"file": rel, "by": "claude", "at": now, **diff}, head_time(root))
-    if "tree" not in plan:  # một lần mỗi kế hoạch; server làm mới mỗi khi Codex chạy
-        tree = project_tree(root)
-        if tree:
-            plan["tree"] = tree
+        _attach(plan, {"file": rel, "by": "claude", "at": now, **diff}, head_ts)
+    if tree:
+        plan["tree"] = tree
     plan["updated"] = now
     save(plan_path, plan)
     return True

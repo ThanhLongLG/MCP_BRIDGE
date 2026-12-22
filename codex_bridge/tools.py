@@ -73,6 +73,7 @@ async def codex_run_plan(
         lambda: scope.guard(cwd, allowed, lambda: codex_exec(
             PLAN_HEADER + plan + scope.rule(allowed), cwd, sandbox, model, _timeout(timeout_sec), effort=reasoning_effort
         )),
+        task=plan,
     )
     result["report_log"] = save_log(cwd, "report", result["codex_report"])
     result["codex_report"] = clip(result["codex_report"], REPORT_CHARS)
@@ -110,6 +111,7 @@ async def codex_followup(
             message + scope.rule(allowed), cwd, sandbox, model, _timeout(timeout_sec),
             resume_session=session_id, effort=reasoning_effort,
         )),
+        task=message,
     )
     result["report_log"] = save_log(cwd, "report", result["codex_report"])
     result["codex_report"] = clip(result["codex_report"], REPORT_CHARS)

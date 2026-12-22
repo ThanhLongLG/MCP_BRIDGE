@@ -245,12 +245,13 @@ Một trang HTML trên máy cho bạn tự xem Claude định sửa gì, Claude 
 - Dự án bất kỳ, sau lần đầu Codex chạy qua bridge: `<dự án>/.codex-bridge/plan-view.html` (đường dẫn có trong `plan_view` của kết quả tool).
 - Trong repo này: `docs/plan-view.html`.
 
-Bật **Tự làm mới (5s)** để trang cập nhật trong lúc làm. Mở trực tiếp bằng trình duyệt, không cần server.
+Trang tự làm mới mỗi 5 giây (tắt bằng ô **Tự làm mới**). Mở trực tiếp bằng trình duyệt, không cần server.
 
 ### Trang có gì
 
 | Mục | Nội dung |
 |---|---|
+| **Đang làm** | Việc đang giao: tên việc, vai nào đang chạy và chạy bao lâu, 5 thao tác mới nhất của Codex (lệnh đang chạy, file vừa sửa, lời nhắn; cập nhật mỗi vài giây) và plan đã giao. Không có việc nào chạy thì hiện lần giao gần nhất. agy không báo từng thao tác |
 | **Các bước** | Kế hoạch Claude viết: mỗi bước một thẻ (chưa làm / đang làm / xong), có thanh tiến độ. Bấm thẻ để nhảy tới chỗ sửa của bước đó |
 | **Tiến độ Codex** | Mọi tool giao việc cho Codex đều hiện ở đây ngay khi bắt đầu (trang có sẵn từ giây đầu). `codex_run_plan` / `codex_followup`: một chip Codex (đang chạy → xong / thất bại), bấm xem báo cáo. Tool lỗi giữa chừng thì lần chạy hiện "lỗi" kèm thông báo. Với `codex_run_team`: mỗi vòng một hàng `implementer → test → reviewer`, chip vàng là đang chạy, xanh đạt, đỏ không đạt; bấm chip xem báo cáo, output test, nhận xét và `VERDICT` của reviewer. Với `codex_run_parallel`: mỗi việc một chip (đang chờ / đang chạy / xong) |
 | **Chỗ đã sửa** | Xếp theo bước, tên bước là mục đích. Mỗi file một dòng `+thêm −bớt`, nhãn `Claude` hoặc `Codex · <vai/việc>` (kèm "Codex ghi: …" lấy từ báo cáo); bấm để mở diff so với HEAD. Bước đã xong tự thu gọn |

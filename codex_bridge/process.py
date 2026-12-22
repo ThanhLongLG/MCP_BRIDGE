@@ -11,6 +11,8 @@ import os
 import shutil
 import signal
 import subprocess
+from collections.abc import Callable
+from contextvars import ContextVar
 from pathlib import Path
 
 TIMEOUT_CODE = -1
@@ -155,7 +157,45 @@ def _kill_tree(proc: asyncio.subprocess.Process, job: _Job) -> None:
         pass
 
 
-async def run(cmd: list[str], cwd: Path, stdin_text: str | None = None, timeout: int = 60) -> tuple[int, str, str]:
+# Agent đang chạy báo thao tác mới nhất (một dòng chữ) cho ai muốn nghe; viz.live đặt giá trị này.
+# Là ContextVar nên các việc chạy song song (mỗi việc một asyncio task) không lẫn vào nhau.
+on_progress: ContextVar[Callable[[str], None] | None] = ContextVar("on_progress", default=None)
+
+LINE_MAX = 1_000_000  # byte; dòng dài hơn (output lệnh rất lớn) thì bỏ qua khi đọc trực tiếp
+
+
+class _Lines:
+    """Cắt luồng byte thành dòng và đưa từng dòng cho `callback`; lỗi của callback bị nuốt."""
+
+    def __init__(self, callback: Callable[[str], None]) -> None:
+        self._callback, self._buf, self._skip = callback, bytearray(), False
+
+    def feed(self, chunk: bytes) -> None:
+        *lines, rest = chunk.split(b"\n")
+        for part in lines:
+            self._buf += part
+            line, skip = bytes(self._buf), self._skip
+            self._buf.clear()
+            self._skip = False
+            if not skip and len(line) <= LINE_MAX:
+                try:
+                    self._callback(line.decode("utf-8", errors="replace"))
+                except Exception:  # noqa: BLE001 - xem trực tiếp không được làm hỏng lệnh
+                    pass
+        self._buf += rest
+        if len(self._buf) > LINE_MAX:
+            self._buf.clear()
+            self._skip = True
+
+
+async def run(
+    cmd: list[str],
+    cwd: Path,
+    stdin_text: str | None = None,
+    timeout: int = 60,
+    on_line: Callable[[str], None] | None = None,
+) -> tuple[int, str, str]:
+    """`on_line`: nhận từng dòng stdout ngay khi có, để theo dõi lúc lệnh còn chạy."""
     proc = await asyncio.create_subprocess_exec(
         *cmd,
         cwd=str(cwd),
@@ -170,20 +210,23 @@ async def run(cmd: list[str], cwd: Path, stdin_text: str | None = None, timeout:
         proc.kill()  # đang tạm dừng: không để lại tiến trình treo
         raise
     try:
-        return await _communicate(proc, job, stdin_text, timeout)
+        return await _communicate(proc, job, stdin_text, timeout, on_line)
     finally:
         job.close()
 
 
 async def _communicate(
-    proc: asyncio.subprocess.Process, job: _Job, stdin_text: str | None, timeout: int
+    proc: asyncio.subprocess.Process, job: _Job, stdin_text: str | None, timeout: int,
+    on_line: Callable[[str], None] | None = None,
 ) -> tuple[int, str, str]:
     out_buf, err_buf = _CappedBuffer(), _CappedBuffer()
     leftover = False
 
-    async def pump(stream: asyncio.StreamReader, buf: _CappedBuffer) -> None:
+    async def pump(stream: asyncio.StreamReader, buf: _CappedBuffer, lines: _Lines | None = None) -> None:
         while chunk := await stream.read(65536):
             buf.extend(chunk)
+            if lines:
+                lines.feed(chunk)
 
     async def feed() -> None:
         if stdin_text is None or proc.stdin is None:
@@ -203,7 +246,9 @@ async def _communicate(
 
     async def main() -> int:
         nonlocal leftover
-        io = asyncio.ensure_future(asyncio.gather(feed(), pump(proc.stdout, out_buf), pump(proc.stderr, err_buf)))
+        io = asyncio.ensure_future(asyncio.gather(
+            feed(), pump(proc.stdout, out_buf, _Lines(on_line) if on_line else None), pump(proc.stderr, err_buf)
+        ))
         io.add_done_callback(lambda f: f.cancelled() or f.exception())  # bị huỷ ở finally: khỏi in cảnh báo
         done = asyncio.ensure_future(exited())
         try:

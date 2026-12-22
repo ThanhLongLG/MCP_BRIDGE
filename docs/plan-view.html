@@ -98,6 +98,19 @@
   .evd .h { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
   .evd pre { margin: 0; padding: 8px 12px; max-height: 320px; overflow: auto; white-space: pre-wrap; font: 12px/1.45 ui-monospace, Consolas, monospace;
              border: 1px solid var(--line); border-radius: 6px; background: color-mix(in srgb, var(--bg) 60%, var(--card)); }
+  /* Khung "Đang làm": việc đang giao, vai đang chạy và thao tác mới nhất. */
+  .now.on { border: 2px solid var(--doing); }
+  .nowrun + .nowrun { margin-top: 14px; padding-top: 14px; border-top: 1px dashed var(--line); }
+  .nowrun .nt { font-size: 17px; font-weight: 700; overflow-wrap: anywhere; }
+  .nowrun .nr { margin-top: 4px; }
+  .nowrun .nr b { background: color-mix(in srgb, var(--doing) 28%, var(--card)); border-radius: 4px; padding: 0 6px; }
+  ul.live { margin: 8px 0 0; padding: 0; list-style: none; font: 12px/1.6 ui-monospace, Consolas, monospace; color: var(--muted); }
+  ul.live li { overflow-wrap: anywhere; }
+  ul.live.latest li:first-child { color: var(--text); font-weight: 600; }
+  details.task { margin: 8px 0; }
+  details.task summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+  details.task pre { margin: 6px 0 0; padding: 8px 12px; max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+                     font: 12px/1.45 ui-monospace, Consolas, monospace; border: 1px solid var(--line); border-radius: 6px; }
   .log { margin: 0; padding: 0; list-style: none; font-size: 13px; max-height: 260px; overflow: auto; }
   .log li { display: grid; grid-template-columns: 70px 60px 1fr; gap: 8px; padding: 4px 0; border-bottom: 1px dashed var(--line); }
   .log .t { color: var(--muted); font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
@@ -159,6 +172,11 @@
     </div>
   </header>
   <div class="progress"><div id="bar" style="width:0"></div></div>
+
+  <section class="card now" id="nowcard">
+    <h2 id="nowhead">Đang làm</h2>
+    <div id="now"></div>
+  </section>
 
   <section class="card">
     <h2>Các bước</h2>
@@ -306,10 +324,60 @@ function ago(s) {
   return sec < 60 ? `${sec}s` : `${Math.floor(sec / 60)} phút ${sec % 60}s`;
 }
 
+// Vai -> việc của vai đó, nói cho người đọc trang.
+const ROLE_DOES = { implementer: "viết code theo plan", tester: "viết test", reviewer: "đọc diff tìm lỗi",
+                    test: "chạy lệnh kiểm tra", "test đầy đủ": "chạy lại toàn bộ lệnh kiểm tra", Codex: "làm theo plan" };
+const SILENT_MAX = 65 * 60 * 1000;  // im lặng lâu hơn mức này (quá thời gian chờ mặc định): có thể đã bị tắt ngang
+
+function liveHtml(live, n, latest) {
+  const items = (Array.isArray(live) ? live : []).slice(-n).reverse();
+  return items.length ? `<ul class="live${latest ? " latest" : ""}">${items.map(l =>
+    `<li>${esc(String(l.at || "").slice(11))} ${esc(l.text || "")}</li>`).join("")}</ul>` : "";
+}
+function taskHtml(k, task, label) {
+  return task ? `<details class="task" data-k="${esc("task:" + k)}"><summary>${esc(label || "Plan đã giao")}</summary><pre>${esc(task)}</pre></details>` : "";
+}
+
+function renderNow(plan, steps, runs) {
+  const card = document.getElementById("nowcard"), head = document.getElementById("nowhead");
+  const running = runs.filter(r => (r.status || "running") === "running");
+  const i = steps.findIndex(s => s.status === "doing");
+  const step = i >= 0 ? `<div class="nowrun"><div class="nt">Bước ${i + 1}: ${esc(steps[i].text || "")}</div>${steps[i].note ? `<div class="nr">${esc(steps[i].note)}</div>` : ""}</div>` : "";
+  card.classList.toggle("on", running.length > 0 || i >= 0);
+  card.style.display = running.length || step || runs.length ? "" : "none";
+  if (!running.length && !step) {  // rảnh: nhắc lại lần giao gần nhất
+    if (!runs.length) return;
+    const r = runs[0];
+    head.textContent = "Không có việc nào đang chạy · lần giao gần nhất";
+    document.getElementById("now").innerHTML = `<div class="nowrun"><div class="nt">${esc(r.title || r.tool || "")}</div>
+      <div class="nr">${esc(RUN_LABEL[r.status] || r.status)} · ${esc(r.ended || r.started || "")}</div>${taskHtml("now:" + r.id, r.task)}</div>`;
+    return;
+  }
+  head.textContent = "Đang làm";
+  document.getElementById("now").innerHTML = step + running.map(r => {
+    const evs = (r.events || []).filter(e => e.state === "running");
+    const last = Math.max(...[r.started, ...(r.events || []).flatMap(e => [e.at, ...(e.live || []).map(l => l.at)])]
+      .map(s => Date.parse(String(s || "").replace(" ", "T")) || 0));
+    const silent = Date.now() - last > SILENT_MAX;
+    return `<div class="nowrun"><div class="nt">${esc(r.title || r.tool || "")}</div>
+      ${silent ? '<div class="nr">Không thấy tín hiệu hơn 1 giờ: lần chạy này có thể đã bị tắt ngang.</div>'
+        : evs.length ? evs.map(e => {
+          const agy = / \(agy\)$/.test(e.title || ""), name = String(e.title || e.key).replace(/ \(agy\)$/, "");
+          const does = ROLE_DOES[name];
+          return `<div class="nr"><b>${esc(e.title || e.key)}</b>${does ? " " + esc(does) : ""}${e.round ? ` · vòng ${esc(e.round)}` : ""} · ${ago(e.at)}${e.cmd ? " · " + esc(e.cmd) : ""}</div>
+            ${liveHtml(e.live, 5, true) || (agy ? '<ul class="live"><li>agy không báo từng thao tác, chờ báo cáo cuối.</li></ul>' : "")}
+            ${taskHtml("now:" + r.id + ":" + e.key, e.task)}`; }).join("")
+        : '<div class="nr">Đang chuẩn bị…</div>'}
+      ${taskHtml("now:" + r.id, r.task)}</div>`;
+  }).join("");
+}
+
+const RUN_LABEL = { running: "đang chạy", passed: "đạt", done: "xong", failed: "thất bại", error: "lỗi" };
+
 function runHtml(run, first) {
   const st = run.status || "running";
   const c = st === "running" ? "var(--doing)" : RUN_OK.has(st) ? "var(--done)" : "#ef4444";
-  const label = { running: "đang chạy", passed: "đạt", done: "xong", failed: "thất bại", error: "lỗi" }[st] || st;
+  const label = RUN_LABEL[st] || st;
   const time = st === "running" ? `đã chạy ${ago(run.started)}` : run.elapsed_sec != null ? `${run.elapsed_sec}s` : "";
   // Nhóm sự kiện theo vòng (nhóm vai) hoặc thành một hàng "Các việc" (song song).
   const rows = new Map();
@@ -324,12 +392,15 @@ function runHtml(run, first) {
         data-k="${esc(run.id + ":" + e.key)}">${EV_ICON[e.state] || ""} ${esc(e.title || e.key)}${e.verdict ? " · " + esc(e.verdict) : ""}</button>`).join("") +
     `</div>${evs.map(e => `<div class="evd" data-for="${esc(run.id + ":" + e.key)}" hidden>
         <div class="h">${esc(e.title || "")}${e.cmd ? " · " + esc(e.cmd) : ""}${e.branch ? " · nhánh " + esc(e.branch) : ""} · ${esc(String(e.at || "").slice(11))}</div>
-        <pre>${esc(e.detail || "(không có chi tiết)")}</pre></div>`).join("")}</div>`).join("");
+        ${taskHtml(run.id + ":" + e.key, e.task)}
+        <pre>${esc(e.detail || (e.state === "running" ? "(đang chạy, chưa có báo cáo)" : e.state === "wait" ? "(đang chờ tới lượt)" : "(không có chi tiết)"))}</pre>
+        ${liveHtml(e.live, 8)}</div>`).join("")}</div>`).join("");
   return `<details class="run" data-k="run:${esc(run.id)}" data-open="${first || st === "running" ? 1 : 0}">
     <summary><span class="tool">${esc(run.tool || "")}</span><span class="rt">${esc(run.title || "")}</span>
       <span class="badge" style="--c:${c}" title="${esc(run.error || "")}">${esc(label)}</span>
       ${run.error ? `<span class="tool">${esc(run.error)}</span>` : ""}
       <span class="meta2">${esc(time)}${run.codex_calls != null ? ` · ${run.codex_calls} lượt Codex` : ""}</span></summary>
+    ${taskHtml(run.id, run.task)}
     ${body || '<div class="rnd"><div class="rl"></div><div>Chưa có sự kiện.</div></div>'}</details>`;
 }
 
@@ -413,12 +484,18 @@ function render(plan) {
 
   // Tiến độ: lần chạy mới nhất (và mọi lần đang chạy) mở sẵn; chi tiết sự kiện mở bằng cách bấm chip.
   const runs = ((plan && plan.runs) || []).filter(r => r && typeof r === "object");
+  renderNow(plan, steps, runs);
   document.getElementById("runcard").style.display = runs.length ? "" : "none";
   document.getElementById("runs").innerHTML = runs.map((r, i) => runHtml(r, i === 0)).join("");
   document.querySelectorAll("details.run").forEach(d => {
     const k = d.dataset.k;
     d.open = k in groupState ? groupState[k] : d.dataset.open === "1";
     d.ontoggle = () => { groupState[k] = d.open; localStorage.setItem("planGroups", JSON.stringify(groupState)); };
+  });
+  document.querySelectorAll("details.task").forEach(d => {
+    d.open = openSet.has(d.dataset.k);
+    d.ontoggle = () => { d.open ? openSet.add(d.dataset.k) : openSet.delete(d.dataset.k);
+                         localStorage.setItem("planOpen", JSON.stringify([...openSet])); };
   });
   const showEv = (k, on) => {
     document.querySelectorAll(`.evd[data-for="${CSS.escape(k)}"]`).forEach(x => { x.hidden = !on; });
@@ -466,7 +543,7 @@ document.getElementById("pick").onchange = e => {
 
 const auto = document.getElementById("auto");
 let timer;
-auto.checked = localStorage.getItem("planAuto") === "1";
+auto.checked = localStorage.getItem("planAuto") !== "0";  // mặc định bật
 // Làm mới không tải lại trang: nạp lại plan.js bằng thẻ <script> mới (fetch bị chặn trên file://),
 // chỉ vẽ lại khi dữ liệu đổi (hoặc có lần chạy đang chạy, để cập nhật thời gian). Giữ nguyên vị trí cuộn.
 let lastJson = JSON.stringify(window.PLAN || null);
