@@ -6,6 +6,7 @@ Server không bao giờ merge: chỉ commit kết quả lên nhánh riêng để
 from __future__ import annotations
 
 import asyncio
+import itertools
 import time
 from pathlib import Path
 
@@ -19,7 +20,7 @@ from .git import branch_files, cap, changed_paths
 from .team import check_settings, run_team
 from .verify import parse_cmd
 from .roles import RoleSetting, pick_engine, pick_settings
-from . import viz
+from . import scope, viz
 from .workspace import brief, save_log
 
 
@@ -32,6 +33,10 @@ class ParallelTask(BaseModel):
         "implementer (Codex, hoặc agy nếu role_settings chọn engine=agy cho implementer)."
     )
     quick_verify_cmd: str | None = None
+    allowed_paths: list[str] | None = Field(
+        None, description="File/thư mục (theo working_dir) việc này được sửa; sửa ra ngoài thì status = outside_allowed_paths. "
+        "Nên đặt để các việc không giẫm lên nhau."
+    )
 
 
 async def _single(
@@ -49,7 +54,7 @@ async def _single(
     `work`: nơi agent chạy (trong worktree). `cwd`: working_dir của người dùng, nơi có trang plan-view.
     Ghi số lượt (`codex_calls`, `agy_calls`), `engine` và `fallback` vào `item`.
     """
-    prompt = PLAN_HEADER + t.plan
+    prompt = PLAN_HEADER + t.plan + scope.rule(scope.normalize(t.allowed_paths))
     before = await viz.snapshot(work)
     item["codex_calls"] = 0
     if pick_engine("implementer", role_settings) == "agy":
@@ -93,6 +98,7 @@ async def run_parallel(
         for c in (t.verify_cmd, t.quick_verify_cmd):
             if c:
                 parse_cmd(c)
+    scopes = {t.name: scope.normalize(t.allowed_paths) for t in tasks}
 
     repo = await wt.repo_root(cwd)
     base = await wt.head_commit(repo)
@@ -100,7 +106,10 @@ async def run_parallel(
     sub = cwd.resolve().relative_to(repo)
     if sub.parts and not await wt.has_dir(repo, base, sub.as_posix()):
         raise ValueError(f"Thư mục {sub.as_posix()} chưa có trong commit cuối nên worktree sẽ không có nó: hãy commit trước.")
-    warnings = []
+    warnings = [
+        f"allowed_paths của {a!r} và {b!r} trùng nhau: hai việc có thể cùng sửa một file."
+        for a, b in itertools.combinations(scopes, 2) if scope.overlap(scopes[a], scopes[b])
+    ]
     if await changed_paths(repo):
         warnings.append(
             "Thư mục chính có thay đổi chưa commit: các worktree tạo từ HEAD nên KHÔNG có những thay đổi đó."
@@ -143,6 +152,7 @@ async def run_parallel(
                         reasoning_effort=reasoning_effort,
                         role_settings=role_settings,
                         plan_root=cwd,
+                        allowed_paths=scopes[t.name],
                     )
                     item.update(
                         status=res["status"],
@@ -153,14 +163,17 @@ async def run_parallel(
                         **({"error": res["error"]} if "error" in res else {}),
                     )
                 else:
-                    res = await _single(t, work, cwd, model, reasoning_effort, role_settings, timeout_sec, item)
+                    res = await scope.guard(work, scopes[t.name], lambda: _single(
+                        t, work, cwd, model, reasoning_effort, role_settings, timeout_sec, item))
                     item.update(
-                        status="done" if res["exit_code"] == 0 else "codex_failed",
+                        status="codex_failed" if res["exit_code"] != 0
+                        else "outside_allowed_paths" if "outside_files" in res else "done",
                         session_id=res["session_id"],
                         report=res["codex_report"],
                         **({"errors": res["errors"]} if res["errors"] else {}),
                         **({"stderr_tail": res["stderr_tail"]} if res["stderr_tail"] else {}),
                     )
+                item.update({k: v for k, v in res.items() if k.startswith(("outside_files", "scope_error"))})
                 item["report_log"] = save_log(cwd, f"parallel-{wt.slug(t.name)}-report", item.get("report", ""))
                 # Chỉ trả mục câu hỏi/lỗi; Claude xem kỹ bằng codex_review_branch, bản đầy đủ ở report_log.
                 item["brief"] = brief(item.pop("report", ""))

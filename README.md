@@ -148,6 +148,7 @@ implementer làm theo plan ─► tester viết test ─► server chạy verify
 | `tester_touched_source` | Tester sửa file nguồn (không tự hoàn tác; xem `tester_source_files`) |
 | `verify_timeout` / `final_verify_failed` | Lệnh kiểm tra quá giờ / lệnh đầy đủ ở cuối không đạt |
 | `codex_budget_exhausted` / `time_budget_exhausted` | Hết lượt / hết giờ |
+| `outside_allowed_paths` | Một vai sửa file ngoài `allowed_paths` (xem `outside_files`; không tự hoàn tác) |
 | `error` | Lỗi bất ngờ giữa chừng (xem `error`); báo cáo các bước đã chạy vẫn còn trong `steps` |
 | `implementer_failed`, `tester_failed`, `reviewer_failed`, `no_session_id` | Codex lỗi hoặc không lấy được phiên |
 
@@ -304,7 +305,7 @@ Hook không bao giờ làm gián đoạn Claude (lỗi bị bỏ qua). File bị
 
 | Tool | Việc làm |
 |---|---|
-| `codex_run_plan(plan, working_dir, sandbox, model, reasoning_effort, timeout_sec)` | Giao một plan cho Codex, chờ xong, trả báo cáo + `session_id` + file đã đổi |
+| `codex_run_plan(plan, working_dir, sandbox, model, reasoning_effort, timeout_sec, allowed_paths)` | Giao một plan cho Codex, chờ xong, trả báo cáo + `session_id` + file đã đổi |
 | `codex_followup(session_id, message, working_dir, ...)` | Nhắn tiếp trong cùng phiên Codex (sửa lỗi, trả lời câu hỏi) |
 | `codex_review_changes(working_dir, paths, max_chars)` | `git diff` so với HEAD (cả thay đổi đã stage) + file mới chưa track, chỉ trong `working_dir` (đường dẫn tính theo thư mục đó) |
 | `codex_history(working_dir, limit)` | Liệt kê plan/báo cáo gần đây trong `.codex-bridge/` |
@@ -350,6 +351,7 @@ Tất cả đều tuỳ chọn. Đặt bằng `-e TÊN=giá_trị` khi `claude m
   - `.codex-bridge/` là symlink/junction thì bridge từ chối ghi log; file log là symlink thì bị bỏ qua.
   - Output của tiến trình con giữ tối đa 16 MB mỗi luồng; `timeout_sec`, `max_chars`, `limit`, `max_parallel` bị kẹp trong khoảng hợp lý.
 - **Đặt `CODEX_ALLOWED_ROOTS`**: để trống thì bridge nhận mọi thư mục.
+- **Giới hạn chỗ được sửa bằng `allowed_paths`**: ví dụ `["src/pay", "README.md"]` (theo `working_dir`, không dùng `*`). Codex được dặn trước, rồi bridge so file trước và sau: sửa ra ngoài thì trả `outside_files`, còn `codex_run_team` và từng việc của `codex_run_parallel` dừng với status `outside_allowed_paths`. Bridge **không tự hoàn tác** và không thấy file bị gitignore. Cần git.
 
 ---
 
@@ -385,6 +387,7 @@ codex_bridge/
   codex.py                gọi `codex exec`, đọc JSONL   ← phần duy nhất phụ thuộc Codex CLI
   agy.py                  gọi Antigravity CLI (Gemini): reviewer chỉ đọc, implementer sửa file
   roles.py                các vai: lời dặn + sandbox; cài đặt theo vai
+  scope.py                giới hạn file được sửa cho từng việc (allowed_paths)
   verify.py               chạy lệnh kiểm tra (allowlist, không qua shell)
   team.py                 vòng lặp nhiều vai và các rào chắn
   worktree.py             tạo / commit / gỡ git worktree

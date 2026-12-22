@@ -20,7 +20,7 @@ from .git import branch_diff, git_diff, git_summary
 from .parallel import ParallelTask, run_parallel
 from .roles import RoleName, RoleSetting
 from .team import run_team
-from . import viz
+from . import scope, viz
 from .workspace import check_dir, clip, list_logs, save_log
 
 # Kẹp tham số số học do Claude truyền vào: giá trị âm, 0 hay quá lớn không làm hỏng server.
@@ -46,6 +46,7 @@ async def codex_run_plan(
     model: str | None = None,
     timeout_sec: int = DEFAULT_TIMEOUT,
     reasoning_effort: str | None = None,
+    allowed_paths: list[str] | None = None,
 ) -> dict:
     """Giao một kế hoạch cho Codex CLI thực hiện trong `working_dir` và chờ kết quả.
 
@@ -60,13 +61,18 @@ async def codex_run_plan(
     Model và mức suy luận: bỏ trống = dùng mặc định của Codex (model mới nhất, effort trong cấu hình
     Codex, thường là medium). Chỉ đặt khi người dùng yêu cầu.
     `reasoning_effort`: ví dụ low | medium | high.
+    `allowed_paths`: file/thư mục (theo working_dir) Codex được sửa, ví dụ ["src/pay", "README.md"]. Sửa ra
+    ngoài thì kết quả có `outside_files` (không tự hoàn tác): xem lại, rồi giữ hoặc nhờ Codex trả về như cũ.
     """
     cwd = check_dir(working_dir)
     model_args(model, reasoning_effort)
+    allowed = await scope.prepare(cwd, allowed_paths)
     plan_path = save_log(cwd, "plan", plan)
     result = await viz.run_codex(
         cwd, "codex_run_plan", viz.title_of(plan), "run_plan", sandbox == "workspace-write",
-        lambda: codex_exec(PLAN_HEADER + plan, cwd, sandbox, model, _timeout(timeout_sec), effort=reasoning_effort),
+        lambda: scope.guard(cwd, allowed, lambda: codex_exec(
+            PLAN_HEADER + plan + scope.rule(allowed), cwd, sandbox, model, _timeout(timeout_sec), effort=reasoning_effort
+        )),
     )
     result["report_log"] = save_log(cwd, "report", result["codex_report"])
     result["codex_report"] = clip(result["codex_report"], REPORT_CHARS)
@@ -83,23 +89,27 @@ async def codex_followup(
     model: str | None = None,
     timeout_sec: int = DEFAULT_TIMEOUT,
     reasoning_effort: str | None = None,
+    allowed_paths: list[str] | None = None,
 ) -> dict:
     """Gửi phản hồi/chỉnh sửa tiếp cho Codex trong CÙNG phiên (Codex nhớ ngữ cảnh trước đó).
 
     Dùng sau khi review diff: nêu cụ thể chỗ sai (file, dòng, lý do) và việc cần sửa,
     hoặc trả lời câu hỏi trong mục "Problems / questions for the planner" của báo cáo.
     Nếu codex_run_plan đã chọn `model` / `reasoning_effort`, truyền lại giống vậy để Codex không đổi
-    giữa chừng (có thể tăng effort khi Codex làm sai nhiều lần).
+    giữa chừng (có thể tăng effort khi Codex làm sai nhiều lần). `allowed_paths` cũng vậy: không tự nhớ
+    từ lần trước, truyền lại nếu vẫn cần giới hạn.
     """
     cwd = check_dir(working_dir)
     check_session_id(session_id)
     model_args(model, reasoning_effort)
+    allowed = await scope.prepare(cwd, allowed_paths)
     save_log(cwd, "followup", message)
     result = await viz.run_codex(
         cwd, "codex_followup", viz.title_of(message), "followup", sandbox == "workspace-write",
-        lambda: codex_exec(
-            message, cwd, sandbox, model, _timeout(timeout_sec), resume_session=session_id, effort=reasoning_effort
-        ),
+        lambda: scope.guard(cwd, allowed, lambda: codex_exec(
+            message + scope.rule(allowed), cwd, sandbox, model, _timeout(timeout_sec),
+            resume_session=session_id, effort=reasoning_effort,
+        )),
     )
     result["report_log"] = save_log(cwd, "report", result["codex_report"])
     result["codex_report"] = clip(result["codex_report"], REPORT_CHARS)
@@ -139,6 +149,7 @@ async def codex_run_team(
     timeout_sec: int = DEFAULT_TIMEOUT,
     reasoning_effort: str | None = None,
     role_settings: dict[RoleName, RoleSetting] | None = None,
+    allowed_paths: list[str] | None = None,
 ) -> dict:
     """Giao một mục tiêu cho NHÓM Codex chia vai và tự lặp tới khi đạt, có giới hạn.
 
@@ -156,7 +167,9 @@ async def codex_run_team(
     `status` cho biết vì sao dừng: passed | max_rounds_reached | stuck_no_changes |
     stuck_same_failure | tester_touched_source | verify_timeout | final_verify_failed |
     codex_budget_exhausted | time_budget_exhausted | <role>_failed | no_session_id |
-    error (lỗi giữa chừng, xem `error`; các bước đã chạy vẫn còn trong `steps`).
+    error (lỗi giữa chừng, xem `error`; các bước đã chạy vẫn còn trong `steps`) | outside_allowed_paths.
+    `allowed_paths`: file/thư mục (theo working_dir) được sửa, ví dụ ["src/pay"]; tester vẫn được thêm file test
+    ở chỗ khác. Vai nào sửa ra ngoài thì dừng ngay, xem `outside_files` (không tự hoàn tác).
     Luôn tự xem lại `rounds` và diff trước khi báo người dùng; dù status là passed cũng vậy.
     `review.diff_omitted` trong `rounds`: file reviewer không được đưa đủ diff (quá dài), hãy tự xem kỹ.
     Trong `steps`, chỉ bước cuối và lần review cuối có `report`; các bước khác chỉ có `brief`
@@ -185,6 +198,7 @@ async def codex_run_team(
         timeout_sec=_timeout(timeout_sec),
         reasoning_effort=reasoning_effort,
         role_settings=role_settings,
+        allowed_paths=allowed_paths,
     )
 
 
@@ -200,7 +214,7 @@ async def codex_run_parallel(
 ) -> dict:
     """Chạy nhiều việc ĐỘC LẬP cùng lúc, mỗi việc trong một git worktree + nhánh `codex/<tên>` riêng.
 
-    Chỉ dùng khi các việc không sửa chung file (ví dụ module khác nhau); việc phụ thuộc nhau thì
+    Chỉ dùng khi các việc không sửa chung file (ví dụ module khác nhau; nên đặt `allowed_paths` cho từng việc); việc phụ thuộc nhau thì
     chạy tuần tự bằng codex_run_plan/codex_run_team. Worktree tạo từ HEAD (commit cuối) của repo,
     đặt cạnh repo ở `<repo>.codex-wt/<tên>`. `working_dir` là thư mục con thì Codex và `verify_cmd` chạy
     trong đúng thư mục con đó của worktree, và chỉ thay đổi trong đó được commit.
