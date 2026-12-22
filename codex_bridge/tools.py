@@ -16,6 +16,7 @@ from .config import (
     REPORT_CHARS,
     TEAM_MAX_CODEX_CALLS,
     TEAM_MAX_ROUNDS,
+    TEAM_MAX_VISUAL_ROUNDS,
 )
 from .git import GIT, branch_diff, git_diff, git_summary
 from .parallel import ParallelTask, run_parallel
@@ -166,6 +167,8 @@ async def codex_run_team(
     reasoning_effort: str | None = None,
     role_settings: dict[RoleName, RoleSetting] | None = None,
     allowed_paths: list[str] | None = None,
+    preview_images: list[str] | None = None,
+    visual_rounds: int = 1,
 ) -> dict:
     """Giao một mục tiêu cho NHÓM Codex chia vai và tự lặp tới khi đạt, có giới hạn.
 
@@ -200,6 +203,9 @@ async def codex_run_team(
     `engine: "agy"` (Gemini) cho reviewer hoặc implementer: KHÔNG BAO GIỜ tự chọn, chỉ đặt khi người dùng
     yêu cầu rõ (ví dụ "cho Gemini làm giao diện"). Implementer bằng agy chỉ sửa file trong dự án: không chạy
     được lệnh, không xoá được file; agy lỗi thì vai đó chuyển sang Codex. Xem `engine` trong `steps`.
+    `preview_images`: CHỈ cho việc cần nhìn (giao diện, hình vẽ, video), không dùng cho code thường. Là ảnh trong
+    working_dir mà lệnh kiểm tra mỗi vòng tạo ra; khi đã đạt, implementer xem ảnh rồi sửa hình, tối đa `visual_rounds`
+    lần (mỗi lần thêm một lượt agent). Kết quả ở `look` trong `rounds`; hãy tự xem ảnh cuối trước khi báo người dùng.
     """
     cwd = check_dir(working_dir)
     return await run_team(
@@ -217,6 +223,8 @@ async def codex_run_team(
         reasoning_effort=reasoning_effort,
         role_settings=role_settings,
         allowed_paths=allowed_paths,
+        preview_images=preview_images,
+        visual_rounds=_clamp(visual_rounds, 1, TEAM_MAX_VISUAL_ROUNDS),
     )
 
 
