@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .config import CODEX_BIN, DEFAULT_EFFORT, DEFAULT_MODEL
 from .git import is_git_repo
-from .process import run, timed_out
+from .process import on_progress, run, timed_out
 
 
 def parse_jsonl(stdout: str) -> tuple[str | None, list[str]]:
@@ -32,6 +32,47 @@ def parse_jsonl(stdout: str) -> tuple[str | None, list[str]]:
             if msg:
                 errors.append(str(msg))
     return session_id, errors
+
+
+# Codex bọc lệnh trong shell: '"C:\\...\\powershell.exe" -Command 'python -m unittest'', "/bin/bash -lc '...'".
+_SHELL_WRAP = re.compile(r'^"?[^"\s]*?(?:powershell|pwsh|bash|zsh|sh|cmd)(?:\.exe)?"?\s+(?:[-/][A-Za-z]+\s+)+(.*)$', re.S | re.I)
+_KIND = {"add": "tạo", "delete": "xoá", "update": "sửa"}
+STEP_MAX = 200
+
+
+def describe_event(line: str, cwd: Path) -> str | None:
+    """Một dòng JSONL của `codex exec --json` -> câu ngắn cho người xem trang plan-view; None nếu không đáng hiện."""
+    try:
+        ev = json.loads(line)
+        item, started = ev["item"], ev["type"] == "item.started"
+        kind = item["type"]
+        if kind == "command_execution":
+            m = _SHELL_WRAP.match(item["command"])
+            cmd = (m.group(1).strip().strip("'\"") if m else item["command"]).strip()
+            if started:
+                text = f"Chạy lệnh: {cmd}"
+            elif item.get("exit_code"):
+                text = f"Lệnh lỗi (mã {item['exit_code']}): {cmd}"
+            else:
+                return None
+        elif kind == "file_change" and not started:
+            root = str(cwd.resolve()).replace("\\", "/").rstrip("/") + "/"
+            names = []
+            for c in item["changes"]:
+                p = c["path"].replace("\\", "/")
+                p = p[len(root):] if p.lower().startswith(root.lower()) else p
+                names.append(f"{_KIND.get(c.get('kind'), 'sửa')} {p}")
+            text = "File: " + ", ".join(names)
+        elif kind == "agent_message" and not started and item.get("phase") != "final_answer":
+            text = f"Codex nói: {item['text']}"
+        elif kind == "web_search" and not started:
+            text = f"Tìm web: {item.get('query', '')}"
+        else:
+            return None
+    except (ValueError, KeyError, TypeError, AttributeError):  # định dạng lạ: bỏ qua
+        return None
+    text = " ".join(text.split())
+    return text if len(text) <= STEP_MAX else text[: STEP_MAX - 1] + "…"
 
 
 # Giá trị đi thẳng vào argv của CLI: không được bắt đầu bằng '-' (nếu không sẽ thành một cờ,
@@ -92,7 +133,15 @@ async def codex_exec(
             cmd += ["resume", check_session_id(resume_session)]
         cmd.append("-")  # đọc prompt từ stdin -> tránh giới hạn độ dài / lỗi dấu ngoặc trên Windows
 
-        code, stdout, stderr = await run(cmd, cwd, stdin_text=prompt, timeout=timeout)
+        tell = on_progress.get()
+
+        def on_line(line: str) -> None:
+            if text := describe_event(line, cwd):
+                tell(text)
+
+        code, stdout, stderr = await run(
+            cmd, cwd, stdin_text=prompt, timeout=timeout, **({"on_line": on_line} if tell else {})
+        )
         session_id, errors = parse_jsonl(stdout)
         final = last_msg_file.read_text(encoding="utf-8", errors="replace") if last_msg_file.exists() else ""
 

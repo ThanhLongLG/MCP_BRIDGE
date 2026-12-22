@@ -21,7 +21,7 @@ from .team import check_settings, run_team
 from .verify import parse_cmd
 from .roles import RoleSetting, pick_engine, pick_settings
 from . import scope, viz
-from .workspace import brief, save_log
+from .workspace import brief, clip, save_log
 
 
 class ParallelTask(BaseModel):
@@ -130,7 +130,8 @@ async def run_parallel(
     t0 = time.monotonic()
     run_id = await viz.run_start(cwd, "codex_run_parallel", f"{len(tasks)} việc song song")
     for t, _, branch in made:  # việc chưa tới lượt (vượt max_parallel) hiện "đang chờ"
-        await viz.run_event(cwd, run_id, f"task-{wt.slug(t.name)}", t.name, "wait", branch=branch)
+        await viz.run_event(cwd, run_id, f"task-{wt.slug(t.name)}", t.name, "wait", branch=branch,
+                            task=clip(t.plan, viz.TASK_MAX))
 
     async def one(t: ParallelTask, path: Path, branch: str) -> dict:
         item = {"name": t.name, "branch": branch, "worktree": str(path)}
@@ -163,8 +164,9 @@ async def run_parallel(
                         **({"error": res["error"]} if "error" in res else {}),
                     )
                 else:
-                    res = await scope.guard(work, scopes[t.name], lambda: _single(
-                        t, work, cwd, model, reasoning_effort, role_settings, timeout_sec, item))
+                    async with viz.live(cwd, run_id, key):
+                        res = await scope.guard(work, scopes[t.name], lambda: _single(
+                            t, work, cwd, model, reasoning_effort, role_settings, timeout_sec, item))
                     item.update(
                         status="codex_failed" if res["exit_code"] != 0
                         else "outside_allowed_paths" if "outside_files" in res else "done",

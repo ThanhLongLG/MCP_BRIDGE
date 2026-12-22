@@ -14,10 +14,12 @@ import json
 import os
 import re
 import time
+from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 
 from .git import changed_paths, file_diffs, file_hashes, head_time, is_git_repo, tracked_files
+from .process import on_progress
 from .workspace import _log_dir, clip
 
 PLAN_FILE = "plan.js"
@@ -108,7 +110,13 @@ def _dump(plan: dict) -> str:
 def _save(path: Path, plan: dict) -> None:
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(_dump(plan), encoding="utf-8")
-    os.replace(tmp, path)
+    for wait in (0.05, 0.1, 0.2, None):
+        try:
+            return os.replace(tmp, path)
+        except PermissionError:  # Windows: trình duyệt đang đọc file đúng lúc này
+            if wait is None:
+                raise
+            time.sleep(wait)
 
 
 def _archive_if_stale(log_dir: Path, plan_path: Path, head_ts: float | None) -> None:
@@ -277,6 +285,9 @@ async def _update(root: Path, apply, archive: bool = True) -> str | None:
 
 RUNS_MAX = 10
 DETAIL_MAX = 1500  # output test / ý reviewer hiện trên trang
+TASK_MAX = 4000  # plan đã giao, hiện trên trang
+LIVE_KEEP = 8  # số thao tác gần nhất giữ cho mỗi vai / việc
+LIVE_SEC = 2  # ghi thao tác mới nhất ra trang nhiều nhất ngần này giây một lần
 
 
 def _run(plan: dict, run_id: str) -> dict:
@@ -293,15 +304,18 @@ def _clip_tail(text: str) -> str:
     return text if len(text) <= DETAIL_MAX else "…" + text[-DETAIL_MAX:]
 
 
-async def run_start(root: Path, tool: str, title: str) -> str | None:
-    """Mở một lần chạy; trả id để gửi sự kiện (None = không ghi được, các hàm sau tự bỏ qua)."""
+async def run_start(root: Path, tool: str, title: str, task: str = "") -> str | None:
+    """Mở một lần chạy; trả id để gửi sự kiện (None = không ghi được, các hàm sau tự bỏ qua).
+
+    `task`: plan đã giao, để người xem trang biết agent đang làm việc gì.
+    """
     run_id = f"{datetime.now():%Y%m%d-%H%M%S-%f}"
     try:
         tree = await _tree(root)
         def apply(plan: dict) -> None:
             runs = [r for r in plan.get("runs", []) if isinstance(r, dict)]
             runs.insert(0, {"id": run_id, "tool": tool, "title": title[:200], "started": _now(),
-                            "status": "running", "events": []})
+                            "status": "running", "events": [], "task": clip(task, TASK_MAX)})
             plan["runs"] = runs[:RUNS_MAX]
             if tree:
                 plan["tree"] = tree
@@ -335,6 +349,55 @@ async def run_event(root: Path, run_id: str | None, key: str, title: str, state:
         pass
 
 
+@asynccontextmanager
+async def live(root: Path, run_id: str | None, key: str):
+    """Trong khối này, thao tác agent báo qua `process.on_progress` được ghi vào sự kiện `key` (`live`).
+
+    Gom lại rồi ghi mỗi LIVE_SEC giây, vì mỗi lần ghi là viết lại cả plan.js.
+    """
+    seen: list[dict] = []
+    fresh = False
+
+    def push(text: str) -> None:
+        nonlocal fresh
+        seen.append({"at": _now(), "text": text})
+        del seen[:-LIVE_KEEP]
+        fresh = True
+
+    async def flush() -> None:
+        nonlocal fresh
+        if not fresh:
+            return
+        fresh = False
+        try:
+            def apply(plan: dict) -> None:
+                ev = next((e for e in _run(plan, run_id).get("events", []) if e.get("key") == key), None)
+                if ev is not None:
+                    ev["live"] = list(seen)
+                    plan["updated"] = _now()
+
+            await _update(root, apply, archive=False)
+        except Exception:  # noqa: BLE001 - trang không cập nhật được lần này thì lần sau ghi lại
+            fresh = True
+
+    async def loop() -> None:
+        while True:
+            await asyncio.sleep(LIVE_SEC)
+            await flush()
+
+    if not run_id:
+        yield
+        return
+    token = on_progress.set(push)
+    task = asyncio.ensure_future(loop())
+    try:
+        yield
+    finally:
+        on_progress.reset(token)
+        task.cancel()
+        await flush()
+
+
 def page_path(root: Path) -> str | None:
     """Đường dẫn trang plan-view của dự án nếu đã có."""
     try:
@@ -355,17 +418,18 @@ async def run_abort(root: Path, run_id: str | None, exc: BaseException) -> None:
         pass
 
 
-async def run_codex(cwd: Path, tool: str, title: str, label: str, writes: bool, exec_fn) -> dict:
+async def run_codex(cwd: Path, tool: str, title: str, label: str, writes: bool, exec_fn, task: str = "") -> dict:
     """Một lượt Codex có tiến độ trên trang (codex_run_plan, codex_followup).
 
     Mở lần chạy ngay từ đầu (trang có sẵn, hiện "đang chạy"), gọi `exec_fn()`, ghi file đã đổi,
     đóng lần chạy. Kết quả thêm `plan_view` nếu có trang.
     """
     before = await snapshot(cwd) if writes else None
-    run_id = await run_start(cwd, tool, title)
+    run_id = await run_start(cwd, tool, title, task)
     await run_event(cwd, run_id, "codex", "Codex", "running")
     try:
-        res = await exec_fn()
+        async with live(cwd, run_id, "codex"):
+            res = await exec_fn()
     except BaseException as e:
         await run_abort(cwd, run_id, e)
         raise

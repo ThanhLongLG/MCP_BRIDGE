@@ -105,7 +105,7 @@ async def run_team(
     t0 = time.monotonic()
     task = f"## Goal\n{goal}\n\n## Plan\n{plan}{scope.rule(allowed)}\n"
     view_root = plan_root or cwd
-    run_id = await viz.run_start(view_root, "codex_run_team", goal)
+    run_id = await viz.run_start(view_root, "codex_run_team", goal, plan)
 
     async def show(key: str, title: str, state: str, detail: str = "", **extra) -> None:
         await viz.run_event(view_root, run_id, key, title, state, detail, round=len(out["rounds"]), **extra)
@@ -208,7 +208,8 @@ async def run_team(
                 resume, prompt = None, f"{role.header}{task}\n{prompt}"
         before = await viz.snapshot(cwd) if writes else None
         await show(key, role.name, "running")
-        res = await codex_turn(role, prompt, m, e, resume)
+        async with viz.live(view_root, run_id, key):
+            res = await codex_turn(role, prompt, m, e, resume)
         await show(key, role.name, "ok" if res["exit_code"] == 0 else "fail", clip(res["codex_report"], viz.DETAIL_MAX))
         if writes:
             if page := await viz.record(cwd, before, res["codex_report"], label, plan_root):
