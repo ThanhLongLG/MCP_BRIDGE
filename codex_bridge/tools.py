@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Literal
 
 from .codex import check_session_id, codex_exec, model_args
@@ -20,7 +21,7 @@ from .git import GIT, branch_diff, git_diff, git_summary
 from .parallel import ParallelTask, run_parallel
 from .roles import RoleName, RoleSetting
 from .team import run_team
-from . import checkpoint, scope, viz
+from . import checkpoint, images as img, scope, viz
 from .workspace import check_dir, clip, list_logs, save_log
 
 # Kẹp tham số số học do Claude truyền vào: giá trị âm, 0 hay quá lớn không làm hỏng server.
@@ -39,6 +40,12 @@ def _chars(value: int) -> int:
     return _clamp(value, 1000, 10 * DIFF_CHARS)
 
 
+def _images(cwd: Path, images: list[str] | None) -> dict:
+    """Tham số thêm cho codex_exec; rỗng khi không có ảnh, để lệnh gọi giống hệt lúc chưa có tính năng này."""
+    rels = img.check(cwd, images)
+    return {"images": rels} if rels else {}
+
+
 async def codex_run_plan(
     plan: str,
     working_dir: str,
@@ -47,6 +54,7 @@ async def codex_run_plan(
     timeout_sec: int = DEFAULT_TIMEOUT,
     reasoning_effort: str | None = None,
     allowed_paths: list[str] | None = None,
+    images: list[str] | None = None,
 ) -> dict:
     """Giao một kế hoạch cho Codex CLI thực hiện trong `working_dir` và chờ kết quả.
 
@@ -63,15 +71,18 @@ async def codex_run_plan(
     `reasoning_effort`: ví dụ low | medium | high.
     `allowed_paths`: file/thư mục (theo working_dir) Codex được sửa, ví dụ ["src/pay", "README.md"]. Sửa ra
     ngoài thì kết quả có `outside_files` (không tự hoàn tác): xem lại, rồi giữ hoặc nhờ Codex trả về như cũ.
+    `images`: ảnh trong working_dir cho Codex nhìn (mẫu thiết kế, ảnh chụp kết quả), tối đa 4.
     """
     cwd = check_dir(working_dir)
     model_args(model, reasoning_effort)
+    extra = _images(cwd, images)
     allowed = await scope.prepare(cwd, allowed_paths)
     plan_path = save_log(cwd, "plan", plan)
     result = await viz.run_codex(
         cwd, "codex_run_plan", viz.title_of(plan), "run_plan", sandbox == "workspace-write",
         lambda: scope.guard(cwd, allowed, lambda: codex_exec(
-            PLAN_HEADER + plan + scope.rule(allowed), cwd, sandbox, model, _timeout(timeout_sec), effort=reasoning_effort
+            PLAN_HEADER + plan + scope.rule(allowed), cwd, sandbox, model, _timeout(timeout_sec),
+            effort=reasoning_effort, **extra,
         )),
         task=plan,
     )
@@ -91,6 +102,7 @@ async def codex_followup(
     timeout_sec: int = DEFAULT_TIMEOUT,
     reasoning_effort: str | None = None,
     allowed_paths: list[str] | None = None,
+    images: list[str] | None = None,
 ) -> dict:
     """Gửi phản hồi/chỉnh sửa tiếp cho Codex trong CÙNG phiên (Codex nhớ ngữ cảnh trước đó).
 
@@ -99,17 +111,19 @@ async def codex_followup(
     Nếu codex_run_plan đã chọn `model` / `reasoning_effort`, truyền lại giống vậy để Codex không đổi
     giữa chừng (có thể tăng effort khi Codex làm sai nhiều lần). `allowed_paths` cũng vậy: không tự nhớ
     từ lần trước, truyền lại nếu vẫn cần giới hạn.
+    `images`: ảnh trong working_dir gửi kèm, ví dụ ảnh chụp chỗ hiển thị sai (tối đa 4).
     """
     cwd = check_dir(working_dir)
     check_session_id(session_id)
     model_args(model, reasoning_effort)
+    extra = _images(cwd, images)
     allowed = await scope.prepare(cwd, allowed_paths)
     save_log(cwd, "followup", message)
     result = await viz.run_codex(
         cwd, "codex_followup", viz.title_of(message), "followup", sandbox == "workspace-write",
         lambda: scope.guard(cwd, allowed, lambda: codex_exec(
             message + scope.rule(allowed), cwd, sandbox, model, _timeout(timeout_sec),
-            resume_session=session_id, effort=reasoning_effort,
+            resume_session=session_id, effort=reasoning_effort, **extra,
         )),
         task=message,
     )

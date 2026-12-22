@@ -118,6 +118,8 @@ Claude sẽ đọc code, viết plan, gọi Codex, xem diff, nhờ Codex sửa n
 3. Claude xem diff bằng `codex_review_changes`.
 4. Có chỗ sai hoặc Codex hỏi lại → Claude gọi `codex_followup` với `session_id`: Codex sửa tiếp **trong cùng phiên**, nhớ những gì đã làm.
 
+Việc cần nhìn (giao diện, hình vẽ, video): truyền `images`, tối đa 4 ảnh nằm trong dự án, ví dụ mẫu thiết kế hoặc ảnh chụp chỗ hiển thị sai (nói "gửi kèm ảnh `out/loi.png` cho Codex xem"). Dùng được cho cả `codex_run_plan` và `codex_followup`.
+
 Muốn Codex chỉ phân tích, không sửa file: `sandbox="read-only"` (nói "chỉ cho Codex đọc, đừng sửa").
 
 ### 2. Nhóm chia vai: `codex_run_team`
@@ -313,7 +315,7 @@ Hook không bao giờ làm gián đoạn Claude (lỗi bị bỏ qua). File bị
 
 | Tool | Việc làm |
 |---|---|
-| `codex_run_plan(plan, working_dir, sandbox, model, reasoning_effort, timeout_sec, allowed_paths)` | Giao một plan cho Codex, chờ xong, trả báo cáo + `session_id` + file đã đổi |
+| `codex_run_plan(plan, working_dir, sandbox, model, reasoning_effort, timeout_sec, allowed_paths, images)` | Giao một plan cho Codex, chờ xong, trả báo cáo + `session_id` + file đã đổi |
 | `codex_followup(session_id, message, working_dir, ...)` | Nhắn tiếp trong cùng phiên Codex (sửa lỗi, trả lời câu hỏi) |
 | `codex_review_changes(working_dir, paths, max_chars)` | `git diff` so với HEAD (cả thay đổi đã stage) + file mới chưa track, chỉ trong `working_dir` (đường dẫn tính theo thư mục đó) |
 | `codex_history(working_dir, limit)` | Liệt kê plan/báo cáo gần đây trong `.codex-bridge/` |
@@ -396,6 +398,7 @@ codex_bridge/
   codex.py                gọi `codex exec`, đọc JSONL   ← phần duy nhất phụ thuộc Codex CLI
   agy.py                  gọi Antigravity CLI (Gemini): reviewer chỉ đọc, implementer sửa file
   roles.py                các vai: lời dặn + sandbox; cài đặt theo vai
+  images.py               kiểm tra ảnh gửi kèm cho agent
   scope.py                giới hạn file được sửa cho từng việc (allowed_paths)
   verify.py               chạy lệnh kiểm tra (allowlist, không qua shell)
   team.py                 vòng lặp nhiều vai và các rào chắn
