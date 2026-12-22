@@ -170,6 +170,16 @@ def test_tester_must_not_touch_source(repo, monkeypatch):
     assert out["tester_source_files"] == ["tinh.py"]
 
 
+def test_tester_may_write_dotnet_tests(repo, monkeypatch):
+    def tester(cwd):
+        (cwd / "App.Tests" / "Unit").mkdir(parents=True)
+        (cwd / "App.Tests" / "Unit" / "PaymentTests.cs").write_text("class PaymentTests {}\n")
+        return "## Tests added\n- ok"
+
+    fake = FakeCodex(repo, implementer=[write("tinh.py", FIXED)], tester=[tester], reviewer=[verdict("APPROVE")])
+    assert run(fake, monkeypatch, repo)["status"] == "passed"
+
+
 def test_codex_budget(repo, monkeypatch):
     fake = FakeCodex(repo, implementer=[write("tinh.py", FIXED)], tester=[TEST_FILE], reviewer=[])
     out = run(fake, monkeypatch, repo, max_codex_calls=2)
@@ -246,6 +256,22 @@ def test_reviewer_verdict(report, expected):
         ("tinh.py", False),
         ("latest.py", False),
         ("contest/main.py", False),
+        # .NET, Java, Swift, Ruby, Django, Cypress
+        ("BaoCaoDACS.Tests/Unit/PaymentTests.cs", True),
+        ("BaoCaoDACS.Tests/Integration/AppFactory.cs", True),
+        ("MyApp.UnitTests/Helpers.cs", True),
+        ("integration-tests/setup.js", True),
+        ("MyAppUITests/Flow.swift", True),
+        ("src/FooTest.java", True),
+        ("app/user_spec.rb", True),
+        ("shop/tests.py", True),
+        ("cypress/support/commands.ts", True),
+        ("BaoCaoDACS/Services/PaymentService.cs", False),
+        ("BaoCaoDACS/BaoCaoDACS.csproj", False),
+        ("src/Contest.cs", False),
+        ("src/Latest.java", False),
+        ("Models/ProductSpec.cs", False),
+        ("attestation/run.py", False),
     ],
 )
 def test_is_test_path(path, expected):
