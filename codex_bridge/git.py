@@ -234,6 +234,16 @@ def file_hashes(cwd: Path, paths: list[str]) -> dict[str, str]:
     return out
 
 
+async def change_hashes(cwd: Path) -> dict[str, str]:
+    """Hash của mọi file đang khác HEAD: chụp trước và sau một lượt agent rồi so bằng `touched`."""
+    return file_hashes(cwd, await changed_paths(cwd))
+
+
+def touched(before: dict[str, str], after: dict[str, str]) -> list[str]:
+    """File có nội dung đổi giữa hai lần chụp (gồm cả file bị xoá hoặc trở lại giống HEAD)."""
+    return sorted(p for p in set(before) | set(after) if before.get(p) != after.get(p))
+
+
 async def fingerprint(cwd: Path) -> str:
     """Dấu vân tay của toàn bộ thay đổi hiện tại: giống nhau nghĩa là không có gì mới."""
     paths = await changed_paths(cwd)

@@ -16,7 +16,7 @@ from pathlib import Path
 from .agy import agy_args, agy_exec
 from .codex import check_session_id, codex_exec, model_args
 from .config import DEFAULT_TIMEOUT, FILES_MAX, REPORT_CHARS, TEAM_MAX_CODEX_CALLS, TEAM_MAX_ROUNDS, TEAM_MAX_SEC
-from .git import cap, changed_paths, file_hashes, fingerprint, git_summary, is_git_repo, review_diff
+from .git import cap, change_hashes, fingerprint, git_summary, is_git_repo, review_diff, touched
 from .roles import (
     IMPLEMENTER,
     REVIEWER,
@@ -30,7 +30,7 @@ from .roles import (
     reviewer_approved,
 )
 from .verify import parse_cmd, run_verify
-from . import viz
+from . import scope, viz
 from .workspace import brief, clip, save_log
 
 REVIEW_DIFF_CHARS = 20000
@@ -86,6 +86,7 @@ async def run_team(
     reasoning_effort: str | None = None,
     role_settings: dict[str, RoleSetting] | None = None,
     plan_root: Path | None = None,
+    allowed_paths: list[str] | None = None,
 ) -> dict:
     """`plan_root`: dự án có trang plan-view để ghi file Codex sửa (mặc định `cwd`; worktree thì là repo chính)."""
     # Kiểm tra lệnh và mức suy luận trước khi tốn lượt Codex nào.
@@ -93,9 +94,10 @@ async def run_team(
     parse_cmd(verify_cmd)
     if quick_verify_cmd:
         parse_cmd(quick_verify_cmd)
+    allowed = await scope.prepare(cwd, allowed_paths)
 
     t0 = time.monotonic()
-    task = f"## Goal\n{goal}\n\n## Plan\n{plan}\n"
+    task = f"## Goal\n{goal}\n\n## Plan\n{plan}{scope.rule(allowed)}\n"
     view_root = plan_root or cwd
     run_id = await viz.run_start(view_root, "codex_run_team", goal)
 
@@ -138,7 +140,21 @@ async def run_team(
     agy_off: set[str] = set()  # vai đã lỗi khi chạy agy: các lượt sau dùng Codex
 
     async def call(role: Role, prompt: str, resume: str | None = None) -> dict | None:
-        """Gọi Codex cho một vai. Trả None (và đặt status) nếu hết ngân sách hoặc Codex lỗi."""
+        """Như `run_role`, thêm kiểm tra allowed_paths: vai sửa ra ngoài phạm vi thì dừng, không tự hoàn tác."""
+        if not allowed or role.sandbox != "workspace-write":
+            return await run_role(role, prompt, resume)
+        before = await change_hashes(cwd)
+        res = await run_role(role, prompt, resume)
+        bad = scope.outside(allowed, touched(before, await change_hashes(cwd)), tests_ok=role is TESTER)
+        if not bad:
+            return res
+        out.update(cap("outside_files", bad))
+        if res is not None:  # vai đã lỗi vì lý do khác thì giữ status đó
+            out["status"] = "outside_allowed_paths"
+        return None
+
+    async def run_role(role: Role, prompt: str, resume: str | None = None) -> dict | None:
+        """Gọi Codex/agy cho một vai. Trả None (và đặt status) nếu hết ngân sách hoặc Codex lỗi."""
         reason = budget_reason()
         if reason:
             out["status"] = reason
@@ -215,7 +231,7 @@ async def run_team(
 
         # 2. Tester chỉ viết test; sửa file nguồn là dừng ngay.
         if write_tests:
-            before = file_hashes(cwd, await changed_paths(cwd)) if git else {}
+            before = await change_hashes(cwd) if git else {}
             changed = ", ".join(list(before)[:FILES_MAX]) or "(unknown)"
             if len(before) > FILES_MAX:
                 changed += f", ... and {len(before) - FILES_MAX} more"
@@ -226,10 +242,7 @@ async def run_team(
             if await call(TESTER, prompt) is None:
                 return await finish()
             if git:
-                after_paths = await changed_paths(cwd)
-                after = file_hashes(cwd, after_paths)
-                touched = [p for p in set(before) | set(after) if before.get(p) != after.get(p)]
-                source = sorted(p for p in touched if not is_test_path(p))
+                source = [p for p in touched(before, await change_hashes(cwd)) if not is_test_path(p)]
                 if source:
                     out["status"] = "tester_touched_source"
                     out.update(cap("tester_source_files", source))
