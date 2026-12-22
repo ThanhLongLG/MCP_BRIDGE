@@ -75,11 +75,17 @@ async def codex_exec(
     timeout: int,
     resume_session: str | None = None,
     effort: str | None = None,
+    schema: dict | None = None,
 ) -> dict:
+    """`schema`: JSON Schema cho câu trả lời cuối; `codex_report` khi đó là chuỗi JSON theo schema."""
     with tempfile.TemporaryDirectory() as tmp:
         last_msg_file = Path(tmp) / "last_message.md"
         cmd = [CODEX_BIN, "exec", "--json", "-o", str(last_msg_file), "--sandbox", sandbox]
         cmd += model_args(model, effort)
+        if schema:
+            schema_file = Path(tmp) / "schema.json"
+            schema_file.write_text(json.dumps(schema), encoding="utf-8")
+            cmd += ["--output-schema", str(schema_file)]
         if not await is_git_repo(cwd):
             cmd.append("--skip-git-repo-check")
         if resume_session:

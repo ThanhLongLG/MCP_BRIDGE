@@ -39,7 +39,7 @@ class FakeCodex:
     def __init__(self, delay: float = 0.2):
         self.delay, self.running, self.peak, self.calls = delay, 0, 0, 0
 
-    async def __call__(self, prompt, cwd, sandbox, model, timeout, resume_session=None, effort=None):
+    async def __call__(self, prompt, cwd, sandbox, model, timeout, resume_session=None, effort=None, schema=None):
         self.running += 1
         self.peak = max(self.peak, self.running)
         self.calls += 1
@@ -183,9 +183,9 @@ def run_agy(repo, monkeypatch, tasks, gem, **kw):
     calls = []
     fake = FakeCodex()
 
-    async def spy(prompt, cwd, sandbox, model, timeout, resume_session=None, effort=None):
+    async def spy(prompt, cwd, sandbox, model, timeout, resume_session=None, effort=None, schema=None):
         calls.append(model)
-        return await fake(prompt, cwd, sandbox, model, timeout, resume_session, effort)
+        return await fake(prompt, cwd, sandbox, model, timeout, resume_session, effort, schema)
 
     for mod in (parallel, team):
         monkeypatch.setattr(mod, "codex_exec", spy)

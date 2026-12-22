@@ -5,6 +5,7 @@ Lời dặn (header) viết bằng tiếng Anh vì gửi cho Codex, giống PLAN
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from typing import Literal
@@ -55,6 +56,9 @@ class Role:
     name: str
     sandbox: str  # "read-only" | "workspace-write"
     header: str
+    # Codex trả JSON theo `schema` thì dùng `schema_header` thay `header`; agy luôn dùng `header`.
+    schema: dict | None = None
+    schema_header: str = ""
 
 
 IMPLEMENTER = Role("implementer", "workspace-write", PLAN_HEADER)
@@ -81,14 +85,41 @@ When finished, reply briefly (one line per bullet, no code):
 """,
 )
 
-REVIEWER = Role(
-    "reviewer",
-    "read-only",
-    """You are the REVIEWER. Do not modify any file. Review the current changes against the goal and plan below.
+_REVIEW_TASK = """You are the REVIEWER. Do not modify any file. Review the current changes against the goal and plan below.
 Look for: requirements in the plan that are missing, bugs, edge cases, changes outside the plan's scope,
 and tests that were weakened or deleted. Ignore style nitpicks.
 
-Reply in exactly this format, at most 8 issues, one line each, no code blocks:
+"""
+
+# Chế độ schema chặt của OpenAI: mọi thuộc tính phải nằm trong `required`, và cấm thuộc tính lạ.
+REVIEW_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["issues", "verdict"],
+    "properties": {
+        "issues": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["file", "line", "problem", "fix"],
+                "properties": {
+                    "file": {"type": "string"},
+                    "line": {"type": ["integer", "null"]},
+                    "problem": {"type": "string"},
+                    "fix": {"type": "string"},
+                },
+            },
+        },
+        "verdict": {"type": "string", "enum": ["APPROVE", "CHANGES_REQUESTED"]},
+    },
+}
+
+REVIEWER = Role(
+    "reviewer",
+    "read-only",
+    _REVIEW_TASK
+    + """Reply in exactly this format, at most 8 issues, one line each, no code blocks:
 ## Issues
 - <file:line> <problem> -> <what to change>   (write "none" if there are no issues)
 VERDICT: APPROVE
@@ -96,9 +127,35 @@ or
 VERDICT: CHANGES_REQUESTED
 The VERDICT line must be the last line.
 """,
+    schema=REVIEW_SCHEMA,
+    schema_header=_REVIEW_TASK
+    + """Your final answer is JSON with these fields:
+- issues: at most 8, most serious first, empty when there are none. `problem` and `fix` are one short sentence each,
+  no code blocks. `line` is null when the issue is not about one line.
+- verdict: APPROVE only when nothing has to change, otherwise CHANGES_REQUESTED.
+""",
 )
 
 ROLES = {r.name: r for r in (IMPLEMENTER, TESTER, REVIEWER)}
+
+
+def render_review(report: str) -> str:
+    """JSON theo REVIEW_SCHEMA -> cùng dạng văn bản như reviewer agy (`## Issues` ... `VERDICT:`), để log, trang
+    plan-view và lời nhắn cho implementer dùng chung một dạng. Không phải JSON đúng schema thì trả nguyên văn.
+    """
+    try:
+        data = json.loads(report)
+        verdict, issues = data["verdict"], data["issues"]
+        if verdict not in REVIEW_SCHEMA["properties"]["verdict"]["enum"]:
+            return report
+        lines = []
+        for i in issues:
+            where = f"{i['file']}:{i['line']}" if i["line"] is not None else i["file"]
+            # Gộp thành một dòng: nội dung lỗi không thể tạo ra một dòng VERDICT giả.
+            lines.append("- " + " ".join(f"{where} {i['problem']} -> {i['fix']}".split()))
+    except (ValueError, TypeError, KeyError):
+        return report
+    return "## Issues\n" + ("\n".join(lines) or "- none") + f"\nVERDICT: {verdict}"
 
 
 def reviewer_approved(report: str) -> bool | None:

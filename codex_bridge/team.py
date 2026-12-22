@@ -27,6 +27,7 @@ from .roles import (
     is_test_path,
     pick_engine,
     pick_settings,
+    render_review,
     reviewer_approved,
 )
 from .verify import parse_cmd, run_verify
@@ -52,6 +53,11 @@ def _valid_session(session_id: str | None) -> bool:
         return True
     except ValueError:
         return False
+
+
+def _schema_rejected(res: dict) -> bool:
+    """Codex bản cũ không có --output-schema, hoặc model / nhà cung cấp không nhận schema."""
+    return res["exit_code"] != 0 and "schema" in " ".join([res["stderr_tail"], *res["errors"]]).lower()
 
 
 def check_settings(model: str | None, effort: str | None, role_settings: dict | None) -> None:
@@ -139,6 +145,19 @@ async def run_team(
 
     agy_off: set[str] = set()  # vai đã lỗi khi chạy agy: các lượt sau dùng Codex
 
+    schema_off = False  # Codex từ chối schema một lần: các vòng sau dùng luôn dạng văn bản
+
+    async def codex_turn(role: Role, prompt: str, model: str | None, effort: str | None, resume: str | None) -> dict:
+        """Một lượt Codex. Vai có schema thì xin JSON rồi đổi về dạng văn bản chung; bị từ chối thì hỏi lại bằng văn bản."""
+        nonlocal schema_off
+        if role.schema and not schema_off:
+            res = await codex_exec(role.schema_header + prompt.removeprefix(role.header), cwd, role.sandbox, model,
+                                   timeout_sec, resume_session=resume, effort=effort, schema=role.schema)
+            if not _schema_rejected(res):
+                return {**res, "codex_report": render_review(res["codex_report"])}
+            schema_off = True  # bị từ chối trước khi model chạy nên không tính là một lượt
+        return await codex_exec(prompt, cwd, role.sandbox, model, timeout_sec, resume_session=resume, effort=effort)
+
     async def call(role: Role, prompt: str, resume: str | None = None) -> dict | None:
         """Như `run_role`, thêm kiểm tra allowed_paths: vai sửa ra ngoài phạm vi thì dừng, không tự hoàn tác."""
         if not allowed or role.sandbox != "workspace-write":
@@ -189,7 +208,7 @@ async def run_team(
                 resume, prompt = None, f"{role.header}{task}\n{prompt}"
         before = await viz.snapshot(cwd) if writes else None
         await show(key, role.name, "running")
-        res = await codex_exec(prompt, cwd, role.sandbox, m, timeout_sec, resume_session=resume, effort=e)
+        res = await codex_turn(role, prompt, m, e, resume)
         await show(key, role.name, "ok" if res["exit_code"] == 0 else "fail", clip(res["codex_report"], viz.DETAIL_MAX))
         if writes:
             if page := await viz.record(cwd, before, res["codex_report"], label, plan_root):
