@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from codex_bridge import parallel, team, tools
+from codex_bridge import parallel, team, tools, workspace, worktree
 from codex_bridge.parallel import ParallelTask
 from codex_bridge.worktree import slug
 
@@ -112,6 +112,24 @@ def test_rejects_existing_branch_and_cleans_up(repo, monkeypatch):
     with pytest.raises(ValueError):
         run(repo, monkeypatch, [ParallelTask(name="a", plan="p"), ParallelTask(name="b", plan="p")])
     assert "codex/a" not in _git(repo, "worktree", "list")
+    # Nhánh vừa tạo cũng được bỏ (nhánh có sẵn thì giữ), nên bỏ codex/b rồi gọi lại là chạy được.
+    assert "codex/a" not in _git(repo, "branch") and "codex/b" in _git(repo, "branch")
+    _git(repo, "branch", "-D", "codex/b")
+    out, _ = run(repo, monkeypatch, [ParallelTask(name="a", plan="WRITE a1.py"), ParallelTask(name="b", plan="WRITE b1.py")])
+    assert [t["status"] for t in out["tasks"]] == ["done", "done"]
+
+
+def test_failed_worktree_add_leaves_no_branch(repo, monkeypatch):
+    real = worktree.run
+
+    async def broken(cmd, cwd, **kw):
+        code, out, err = await real(cmd, cwd, **kw)
+        return (1, out, "disk full") if "add" in cmd else (code, out, err)
+
+    monkeypatch.setattr(worktree, "run", broken)
+    with pytest.raises(RuntimeError, match="disk full"):
+        run(repo, monkeypatch, [ParallelTask(name="a", plan="p")])
+    assert "codex/a" not in _git(repo, "branch") and "codex/a" not in _git(repo, "worktree", "list")
 
 
 def test_review_branch_and_cleanup(repo, monkeypatch):
@@ -203,3 +221,61 @@ def test_task_with_verify_reports_agy_calls(repo, monkeypatch):
     t = out["tasks"][0]
     assert t["status"] == "passed" and t["agy_calls"] == 1 and t["codex_calls"] == 2  # tester + reviewer
     assert out["agy_calls"] == 1
+
+
+def test_cleanup_never_touches_worktrees_it_did_not_create(repo, tmp_path, monkeypatch):
+    (repo / ".gitignore").write_text(".env\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "ignore")
+    mine = tmp_path / "my-own"
+    _git(repo, "worktree", "add", "-q", "-b", "codex/mine", str(mine))
+    (mine / ".env").write_text("SECRET=1")
+    run(repo, monkeypatch, [ParallelTask(name="csv", plan="WRITE csv.py")])
+    for kw in ({}, {"names": ["mine"], "force": True}):
+        res = asyncio.run(tools.codex_worktree_cleanup(str(repo), **kw))
+        assert [r["branch"] for r in res["skipped"]] == ["codex/mine"] and "người dùng" in res["skipped"][0]["reason"]
+        assert (mine / ".env").exists()
+    assert not (repo.parent / "app.codex-wt").exists(), "worktree của bridge vẫn được dọn"
+
+
+@pytest.fixture
+def mono(repo) -> Path:
+    """Thêm backend/ có lệnh kiểm tra riêng; trả về backend/."""
+    b = repo / "backend"
+    b.mkdir()
+    (b / "check.py").write_text("print('ok')\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "backend")
+    return b
+
+
+def test_subdir_runs_and_commits_inside_that_subdir(mono, repo, monkeypatch):
+    tasks = [
+        ParallelTask(name="team", plan="WRITE t.py", verify_cmd=f"{PY} check.py"),
+        ParallelTask(name="single", plan="WRITE s.py"),
+    ]
+    out, _ = run(mono, monkeypatch, tasks)
+    assert [(t["status"], t["files"]) for t in out["tasks"]] == [
+        ("passed", ["backend/t.py"]), ("done", ["backend/s.py"])]
+    # Log và trang plan-view nằm ở working_dir, như các tool khác.
+    assert Path(out["tasks"][0]["report_log"]).parent == mono / ".codex-bridge"
+    assert not (repo / ".codex-bridge").exists()
+
+
+def test_uncommitted_subdir_is_rejected_before_any_work(repo, monkeypatch):
+    (repo / "new").mkdir()
+    with pytest.raises(ValueError, match="chưa có trong commit"):
+        run(repo / "new", monkeypatch, [ParallelTask(name="x", plan="p")])
+    assert "codex/" not in _git(repo, "branch")
+
+
+def test_repo_root_must_be_inside_allowed_roots(mono, repo, monkeypatch):
+    monkeypatch.setattr(workspace, "ALLOWED_ROOTS", [mono.resolve()])
+    for call in (
+        tools.codex_run_parallel([ParallelTask(name="x", plan="p")], str(mono)),
+        tools.codex_review_branch(str(mono), "HEAD"),
+        tools.codex_worktree_cleanup(str(mono)),
+    ):
+        with pytest.raises(ValueError, match="CODEX_ALLOWED_ROOTS"):
+            asyncio.run(call)
+    assert "codex/" not in _git(repo, "branch")

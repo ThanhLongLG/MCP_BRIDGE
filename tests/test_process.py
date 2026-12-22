@@ -10,8 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from codex_bridge import codex
-from codex_bridge.process import TIMEOUT_CODE, run, timed_out
+from codex_bridge import codex, process
+from codex_bridge.process import LEFTOVER_MSG, TIMEOUT_CODE, run, timed_out
 
 PY = sys.executable
 
@@ -89,3 +89,37 @@ def test_codex_exec_timeout_keeps_session_id(tmp_path, monkeypatch):
     res = asyncio.run(codex.codex_exec("do it", tmp_path, "read-only", None, 3))
     assert res["timed_out"] is True and res["session_id"] == "sess-123"
     assert "hint" in res and "warning" not in res
+
+
+# Lệnh thoát ngay với mã 3, để lại tiến trình nền (như dev server). argv[4]: tiến trình nền có giữ ống không.
+LEAVES_BACKGROUND = (
+    "import subprocess, sys\n"
+    "out = None if sys.argv[4] == 'holds' else subprocess.DEVNULL\n"
+    "subprocess.Popen([sys.executable, '-c', sys.argv[1], sys.argv[2]], stdin=subprocess.DEVNULL, stdout=out, stderr=out)\n"
+    "print('result', flush=True)\n"
+    "sys.exit(3)\n"
+)
+
+
+def test_background_process_holding_output_does_not_hang_the_command(tmp_path, monkeypatch):
+    class SlowJob(process._Job):  # gắn job chậm: tiến trình con vẫn không được kịp mở tiến trình cháu ngoài job
+        def __init__(self, pid):
+            time.sleep(1)
+            super().__init__(pid)
+
+    monkeypatch.setattr(process, "_Job", SlowJob)
+    marker = tmp_path / "marker"
+    child = "import sys, time; time.sleep(7); open(sys.argv[1], 'w').write('alive'); time.sleep(20)"
+    t0 = time.monotonic()
+    code, out, err = asyncio.run(run([PY, "-c", LEAVES_BACKGROUND, child, str(marker), "", "holds"], tmp_path, timeout=30))
+    assert time.monotonic() - t0 < 15, "phải trả kết quả ngay sau khi lệnh thoát, không chờ hết giờ"
+    assert code == 3 and out.strip() == "result" and LEFTOVER_MSG in err and not timed_out(code, err)
+    assert not _wait_for(marker, 6), "tiến trình nền phải bị dừng dù tiến trình cha đã thoát"
+
+
+def test_detached_background_process_is_left_alone(tmp_path):
+    marker = tmp_path / "marker"
+    child = "import sys, time; time.sleep(1); open(sys.argv[1], 'w').write('alive')"
+    code, _, err = asyncio.run(run([PY, "-c", LEAVES_BACKGROUND, child, str(marker), "", "quiet"], tmp_path, timeout=30))
+    assert code == 3 and err == ""
+    assert _wait_for(marker, 10), "daemon không giữ output (vd. gradle daemon) không bị đụng tới"
