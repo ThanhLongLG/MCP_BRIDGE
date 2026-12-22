@@ -16,7 +16,7 @@ from pathlib import Path
 from .agy import agy_args, agy_exec
 from .codex import check_session_id, codex_exec, model_args
 from .config import DEFAULT_TIMEOUT, REPORT_CHARS, TEAM_MAX_CODEX_CALLS, TEAM_MAX_ROUNDS, TEAM_MAX_SEC
-from .git import changed_paths, file_hashes, fingerprint, git_diff, git_summary, is_git_repo
+from .git import changed_paths, file_hashes, fingerprint, git_summary, is_git_repo, review_diff
 from .roles import (
     IMPLEMENTER,
     REVIEWER,
@@ -34,6 +34,7 @@ from . import viz
 from .workspace import brief, clip, save_log
 
 REVIEW_DIFF_CHARS = 20000
+REVIEW_LIST_MAX = 50  # số tên file tối đa liệt kê khi diff không đủ chỗ
 
 
 def _failure_signature(verify: dict, review: dict | None) -> str:
@@ -252,14 +253,21 @@ async def run_team(
 
             rv = None
             if review and v["passed"]:
-                d = await git_diff(cwd, REVIEW_DIFF_CHARS) if git else {}
+                d = await review_diff(cwd, REVIEW_DIFF_CHARS) if git else {}
                 prompt = (
                     f"{REVIEWER.header}\n{task}\n## Verification\n`{v['cmd']}` -> "
                     f"{'PASSED' if v['passed'] else 'FAILED'}\n```\n{v['output_tail']}\n```\n"
                 )
-                if d.get("diff") is not None:
-                    prompt += f"\n## Diff (git diff HEAD)\n```diff\n{d['diff']}\n```\n"
-                    prompt += f"Untracked files: {', '.join(d['untracked_files']) or 'none'}\n"
+                if git:
+                    prompt += f"\n## Diff against HEAD, new files included\n```diff\n{d['diff']}\n```\n"
+                omitted = d.get("omitted", [])
+                if omitted:
+                    more = f"\n- ... and {len(omitted) - REVIEW_LIST_MAX} more" if len(omitted) > REVIEW_LIST_MAX else ""
+                    prompt += (
+                        "\n## INCOMPLETE DIFF\nThe diff above is too long, so these changed files are missing from it or "
+                        "cut short. Open and review them in the working directory before you give a verdict:\n- "
+                        + "\n- ".join(omitted[:REVIEW_LIST_MAX]) + more + "\n"
+                    )
                 res = await call(REVIEWER, prompt)
                 if res is None:
                     break
@@ -269,6 +277,8 @@ async def run_team(
                            res["codex_report"], verdict=verdict)
                 # Báo cáo reviewer đã có trong `steps`; ở đây chỉ ghi kết luận để khỏi trả về hai lần.
                 rnd["review"] = {"approved": rv["approved"], "step": len(out["steps"]) - 1}
+                if omitted:  # reviewer phải tự mở các file này: Claude nên tự xem lại chúng
+                    rnd["review"].update(diff_omitted=omitted[:REVIEW_LIST_MAX], diff_omitted_count=len(omitted))
 
             if v["passed"] and (rv is None or rv["approved"] is True):
                 out["status"] = "passed"

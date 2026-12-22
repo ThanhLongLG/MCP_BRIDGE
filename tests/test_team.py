@@ -217,7 +217,19 @@ def test_parse_cmd_keeps_quoted_argument():
 
 @pytest.mark.parametrize(
     "report,expected",
-    [("x\nVERDICT: APPROVE", True), ("VERDICT: CHANGES_REQUESTED\n", False), ("no verdict", None)],
+    [
+        ("x\nVERDICT: APPROVE", True),
+        ("VERDICT: CHANGES_REQUESTED\n", False),
+        ("no verdict", None),
+        ("**VERDICT: APPROVE**", True),
+        ("## Verdict: Approved.", True),
+        ("```\nVERDICT: APPROVE\n```", True),
+        ("**VERDICT: CHANGES_REQUESTED**", False),
+        ("VERDICT: NOT APPROVED", False),
+        ("VERDICT: DISAPPROVE", False),
+        ("VERDICT: APPROVE after fixing a.py:3", False),
+        ("VERDICT: APPROVE\nVERDICT: CHANGES_REQUESTED", False),
+    ],
 )
 def test_reviewer_verdict(report, expected):
     assert reviewer_approved(report) is expected

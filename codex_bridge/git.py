@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path, PurePosixPath
 
 from .process import run
@@ -32,12 +33,23 @@ async def _diff_base(cwd: Path) -> list[str]:
     return ["4b825dc642cb6eb9a060e54bf8d69288fbee4904"]
 
 
+def _relative_status(line: str, prefix: str) -> str:
+    """Dòng `git status --porcelain` (đường dẫn theo gốc repo) -> đường dẫn theo thư mục làm việc."""
+    def rel(p: str) -> str:
+        quote = '"' if p.startswith('"') else ""
+        return quote + (p[len(quote):].removeprefix(prefix) or "./")
+
+    return line[:3] + " -> ".join(rel(p) for p in line[3:].split(" -> "))
+
+
 async def git_summary(cwd: Path) -> dict:
     if not await is_git_repo(cwd):
         return {"git": False}
-    _, status, _ = await run(["git", "-c", "core.quotepath=off", "status", "--porcelain"], cwd)
-    _, stat, _ = await run(["git", "diff", *await _diff_base(cwd), "--stat"], cwd)
-    lines = status.strip().splitlines()
+    _, prefix, _ = await run(["git", "-c", "core.quotepath=off", "rev-parse", "--show-prefix"], cwd)
+    _, status, _ = await run(["git", "-c", "core.quotepath=off", "status", "--porcelain", "--", "."], cwd)
+    _, stat, _ = await run(["git", "diff", "--relative", *await _diff_base(cwd), "--stat"], cwd)
+    # Không strip() cả khối: dòng đầu " M a.py" sẽ mất dấu cách và lệch cột.
+    lines = [_relative_status(ln, prefix.strip()) for ln in status.splitlines() if ln.strip()]
     changed = [ln for ln in lines if not _is_junk(ln[3:])]
     result = {"git": True, "changed_files": changed, "diff_stat": stat.strip()}
     if len(changed) != len(lines):
@@ -68,10 +80,10 @@ async def git_diff(cwd: Path, max_chars: int, paths: list[str] | None = None, ov
         return {"git": False, "note": "Không phải git repo — hãy đọc trực tiếp các file Codex báo đã sửa."}
     base = await _diff_base(cwd)
     only = ["--", *paths] if paths else []
-    _, diff, _ = await run(["git", "diff", *base, *only], cwd)
+    _, diff, _ = await run(["git", "diff", "--relative", *base, *only], cwd)
     stat = ""
     if overflow == "stat" and len(diff) > max_chars:
-        _, stat, _ = await run(["git", "-c", "core.quotepath=off", "diff", *base, "--stat", *only], cwd)
+        _, stat, _ = await run(["git", "-c", "core.quotepath=off", "diff", "--relative", *base, "--stat", *only], cwd)
     _, untracked, _ = await run(["git", "-c", "core.quotepath=off", "ls-files", "--others", "--exclude-standard", *only], cwd)
     files = untracked.strip().splitlines()
     kept = [f for f in files if not _is_junk(f)]
@@ -82,11 +94,15 @@ async def git_diff(cwd: Path, max_chars: int, paths: list[str] | None = None, ov
 
 
 async def changed_paths(cwd: Path) -> list[str]:
-    """File đã đổi so với HEAD + file mới chưa track, bỏ file rác."""
+    """File đã đổi so với HEAD + file mới chưa track, bỏ file rác. Đường dẫn tính theo `cwd`.
+
+    `--relative`: `git diff` mặc định trả đường dẫn theo gốc repo (khác `ls-files`), nên khi `cwd` là
+    thư mục con thì `cwd / đường_dẫn` trỏ tới file không tồn tại. Chỉ tính thay đổi trong `cwd`.
+    """
     if not await is_git_repo(cwd):
         return []
     q = ["git", "-c", "core.quotepath=off"]  # giữ nguyên tên file có dấu tiếng Việt
-    _, names, _ = await run([*q, "diff", *await _diff_base(cwd), "--name-only"], cwd)
+    _, names, _ = await run([*q, "diff", "--relative", *await _diff_base(cwd), "--name-only"], cwd)
     _, untracked, _ = await run([*q, "ls-files", "--others", "--exclude-standard"], cwd)
     paths = dict.fromkeys(names.strip().splitlines() + untracked.strip().splitlines())
     return [p for p in paths if p and not _is_junk(p)]
@@ -111,15 +127,62 @@ async def path_diff(cwd: Path, path: str) -> tuple[str, bool]:
     """
     if path.startswith("-"):  # tên file từ git; vẫn chặn để git không hiểu thành cờ
         return "", False
-    _, diff, _ = await run(["git", "diff", "--no-color", "--no-ext-diff", *await _diff_base(cwd), "--", path], cwd)
+    _, diff, _ = await run(
+        ["git", "diff", "--relative", "--no-color", "--no-ext-diff", *await _diff_base(cwd), "--", path], cwd
+    )
     if diff:
         return diff, False
     _, tracked, _ = await run(["git", "ls-files", "--", path], cwd)
     f = cwd / path
     if tracked.strip() or f.is_symlink() or not f.is_file():
         return "", False
-    lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
-    return f"--- /dev/null\n+++ b/{path}\n" + "".join(f"+{ln}\n" for ln in lines), True
+    return _new_file_diff(f, path), True
+
+
+def _new_file_diff(f: Path, path: str) -> str:
+    """Diff của file chưa track: cả nội dung là dòng mới (file nhị phân chỉ ghi tên, như git)."""
+    data = f.read_bytes()
+    if b"\0" in data[:8000]:
+        return f"Binary files /dev/null and b/{path} differ\n"
+    lines = data.decode("utf-8", errors="replace").splitlines()
+    return f"--- /dev/null\n+++ b/{path}\n" + "".join(f"+{ln}\n" for ln in lines)
+
+
+async def review_diff(cwd: Path, max_chars: int) -> dict:
+    """Diff cho reviewer, gồm cả nội dung file mới: {"diff", "omitted"}.
+
+    Vượt `max_chars` thì bỏ nguyên file (một file quá lớn không chiếm chỗ của các file khác), chỗ còn
+    dư dành cho phần đầu của file bị bỏ đầu tiên. `omitted` = mọi file không hiện đủ, để báo reviewer.
+    """
+    q = ["git", "-c", "core.quotepath=off"]
+    fmt = ["--relative", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/"]
+    _, tracked, _ = await run([*q, "diff", *fmt, *await _diff_base(cwd)], cwd)
+    # Dòng nội dung trong diff luôn bắt đầu bằng ' ', '+', '-' hoặc '\\' nên chỉ tách đúng ở đầu mỗi file.
+    parts = [(p.split("\n", 1)[0].rsplit(" b/", 1)[-1].strip('"'), p)
+             for p in re.split(r"(?m)^(?=diff --git )", tracked) if p.strip()]
+    _, untracked, _ = await run([*q, "ls-files", "--others", "--exclude-standard"], cwd)
+    for path in untracked.splitlines():
+        f = cwd / path
+        if f.is_symlink() or not f.is_file():  # symlink có thể trỏ tới file bí mật ngoài dự án
+            parts.append((path, f"{path}: new symlink or special file, content not shown\n"))
+        elif f.stat().st_size > 4 * max_chars:  # chắc chắn không vừa (tối đa 4 byte/ký tự): khỏi đọc
+            parts.append((path, ""))
+        else:
+            parts.append((path, _new_file_diff(f, path)))
+
+    shown, omitted, room = [], [], max_chars
+    for path, text in parts:
+        if _is_junk(path):
+            continue
+        if text and len(text) <= room:
+            shown.append(text)
+            room -= len(text)
+        else:
+            omitted.append((path, text))
+    partial = next((text for _, text in omitted if text), "")
+    if partial and room >= 1000:
+        shown.append(partial[:room] + "\n[... rest of this file is not shown ...]\n")
+    return {"diff": "".join(shown), "omitted": [p for p, _ in omitted]}
 
 
 def file_hashes(cwd: Path, paths: list[str]) -> dict[str, str]:
