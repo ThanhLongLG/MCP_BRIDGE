@@ -6,6 +6,7 @@ của dự án (jest, pytest...) không quét nhầm vào bản sao.
 
 from __future__ import annotations
 
+import os
 import re
 import tempfile
 import unicodedata
@@ -29,8 +30,11 @@ def slug(name: str) -> str:
     return s
 
 
-async def _git(cwd: Path, *args: str) -> tuple[int, str, str]:
-    return await run(["git", "-c", "core.quotepath=off", *args], cwd)
+BIG_TIMEOUT = 600  # giây cho lệnh phải ghi cả cây file (worktree add, add, commit) trên repo lớn
+
+
+async def _git(cwd: Path, *args: str, **kw) -> tuple[int, str, str]:
+    return await run(["git", "-c", "core.quotepath=off", *args], cwd, **kw)
 
 
 async def repo_root(cwd: Path) -> Path:
@@ -71,7 +75,7 @@ async def create(repo: Path, name: str, base: str) -> tuple[Path, str]:
     if code == 0:
         raise ValueError(f"Nhánh {branch} đã tồn tại: merge/xoá nhánh đó hoặc đổi tên việc.")
     try:
-        code, _, err = await _git(repo, "worktree", "add", "-b", branch, str(path), base)
+        code, _, err = await _git(repo, "worktree", "add", "-b", branch, str(path), base, timeout=BIG_TIMEOUT)
         if code != 0:
             raise RuntimeError(f"git worktree add thất bại: {err.strip()}")
     except BaseException:  # kể cả bị huỷ: git có thể đã tạo nhánh trước khi dừng
@@ -92,16 +96,27 @@ async def commit_all(wt: Path, message: str) -> str | None:
     paths = await changed_paths(wt)
     if not paths:
         return None
-    await _git(wt, "add", "-A", "--", *paths)
+    if any(not os.path.lexists(wt / p) for p in paths):
+        # File đã `git rm` không còn trong cả index lẫn đĩa: đã stage sẵn, đưa vào `git add` sẽ báo lỗi.
+        _, indexed, _ = await _git(wt, "ls-files", "-z")
+        known = set(indexed.split("\0"))
+        paths = [p for p in paths if p in known or os.path.lexists(wt / p)]
+    if paths:
+        # Danh sách file đi qua stdin: hàng nghìn file sẽ vượt giới hạn độ dài dòng lệnh của Windows.
+        code, _, err = await _git(wt, "--literal-pathspecs", "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul",
+                                  stdin_text="\0".join(paths), timeout=BIG_TIMEOUT)
+        if code != 0:
+            raise RuntimeError(f"git add thất bại: {err.strip()[-500:]}")
     # KHÔNG chạy hook: với husky/pre-commit (core.hooksPath trỏ vào thư mục trong repo) Codex sửa được
     # hook, và server chạy hook ngoài sandbox. --no-verify chưa đủ (post-commit, prepare-commit-msg
     # vẫn chạy), nên trỏ hooksPath vào một thư mục rỗng.
     with tempfile.TemporaryDirectory() as no_hooks:
         commit = ["-c", f"core.hooksPath={no_hooks}", "commit", "--no-verify", "-q", "-m", message]
-        code, _, err = await _git(wt, *commit)
+        code, _, err = await _git(wt, *commit, timeout=BIG_TIMEOUT)
         if code != 0 and any(s in err for s in ("user.email", "identity", "who you are")):
             # Máy chưa cấu hình tên/email git: ký tên codex-bridge cho nhánh tạm này.
-            code, _, err = await _git(wt, "-c", "user.name=codex-bridge", "-c", "user.email=codex-bridge@localhost", *commit)
+            code, _, err = await _git(wt, "-c", "user.name=codex-bridge", "-c", "user.email=codex-bridge@localhost", *commit,
+                                      timeout=BIG_TIMEOUT)
     if code != 0:
         raise RuntimeError(f"git commit thất bại: {err.strip()}")
     _, sha, _ = await _git(wt, "rev-parse", "HEAD")

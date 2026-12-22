@@ -14,8 +14,8 @@ from pydantic import BaseModel, Field
 from . import worktree as wt
 from .agy import agy_exec
 from .codex import codex_exec
-from .config import DEFAULT_TIMEOUT, LOG_DIR_NAME, MAX_PARALLEL, MAX_PARALLEL_TASKS, PLAN_HEADER
-from .git import branch_files, changed_paths
+from .config import DEFAULT_TIMEOUT, FILES_MAX, LOG_DIR_NAME, MAX_PARALLEL, MAX_PARALLEL_TASKS, PLAN_HEADER
+from .git import branch_files, cap, changed_paths
 from .team import check_settings, run_team
 from .verify import parse_cmd
 from .roles import RoleSetting, pick_engine, pick_settings
@@ -150,6 +150,7 @@ async def run_parallel(
                         **({"agy_calls": res["agy_calls"]} if res.get("agy_calls") else {}),
                         report=(res["steps"][-1].get("report", "") if res["steps"] else ""),
                         rounds=len(res["rounds"]),
+                        **({"error": res["error"]} if "error" in res else {}),
                     )
                 else:
                     res = await _single(t, work, cwd, model, reasoning_effort, role_settings, timeout_sec, item)
@@ -193,7 +194,9 @@ async def run_parallel(
             owners.setdefault(f, []).append(r["name"])
     overlap = {f: names for f, names in owners.items() if len(names) > 1}
     if overlap:
-        warnings.append("Nhiều việc cùng sửa một file: merge các nhánh này có thể bị xung đột.")
+        warnings.append(f"Nhiều việc cùng sửa một file ({len(overlap)} file): merge các nhánh này có thể bị xung đột.")
+    for r in results:  # cắt danh sách sau khi đã tính file trùng
+        r.update(cap("files", r["files"]) if "files" in r else {})
 
     page = cwd / LOG_DIR_NAME / viz.PAGE_FILE
     return {
@@ -205,7 +208,7 @@ async def run_parallel(
         **({"agy_calls": n} if (n := sum(r.get("agy_calls", 0) for r in results)) else {}),
         "elapsed_sec": round(time.monotonic() - t0),
         "tasks": results,
-        "overlapping_files": overlap,
+        "overlapping_files": dict(list(overlap.items())[:FILES_MAX]),
         "warnings": warnings,
         "next": "Review từng nhánh bằng codex_review_branch, merge nhánh đạt, rồi codex_worktree_cleanup.",
     }

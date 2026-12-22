@@ -7,7 +7,8 @@ import json
 import re
 from pathlib import Path, PurePosixPath
 
-from .process import run
+from .config import FILES_MAX
+from .process import run, timed_out
 
 # File sinh ra khi chạy code/test, không phải thay đổi thật: lọc khỏi danh sách file mới.
 _JUNK_DIRS = {"__pycache__", ".pytest_cache"}
@@ -19,14 +20,48 @@ def _is_junk(path: str) -> bool:
     return bool(_JUNK_DIRS.intersection(p.parts)) or p.suffix in _JUNK_SUFFIXES
 
 
+class GitError(RuntimeError):
+    """Lệnh git hỏng hoặc quá giờ. Phải báo ra: output rỗng của nó trông y hệt "không có thay đổi"."""
+
+
+async def _run_git(cwd: Path, *args: str) -> tuple[int, str, str]:
+    """Chạy git, chỉ ném lỗi khi quá giờ (dùng khi mã thoát khác 0 là câu trả lời hợp lệ)."""
+    # quotepath=off: giữ nguyên tên file có dấu tiếng Việt
+    code, out, err = await run(["git", "-c", "core.quotepath=off", *args], cwd)
+    if timed_out(code, err):
+        raise GitError(f"git {args[0]} quá giờ")
+    return code, out, err
+
+
+async def _git(cwd: Path, *args: str) -> str:
+    """Chạy git, trả stdout; mã thoát khác 0 thì ném GitError."""
+    code, out, err = await _run_git(cwd, *args)
+    if code != 0:
+        raise GitError(f"git {args[0]} lỗi (mã {code}): {err.strip()[-300:]}")
+    return out
+
+
+def _names(out: str) -> list[str]:
+    """Tên file từ output `-z` (git không bọc nháy tên có ký tự đặc biệt), bỏ file rác."""
+    return [p for p in out.split("\0") if p and not _is_junk(p)]
+
+
+def cap(key: str, items: list) -> dict:
+    """{key: tối đa FILES_MAX mục}, thêm `<key>_total` khi bị cắt."""
+    return {key: items[:FILES_MAX], **({f"{key}_total": len(items)} if len(items) > FILES_MAX else {})}
+
+
+_STAT = ("--stat", f"--stat-count={FILES_MAX}")  # dòng tổng ở cuối vẫn tính đủ mọi file
+
+
 async def is_git_repo(cwd: Path) -> bool:
-    code, out, _ = await run(["git", "rev-parse", "--is-inside-work-tree"], cwd)
+    code, out, _ = await _run_git(cwd, "rev-parse", "--is-inside-work-tree")
     return code == 0 and out.strip() == "true"
 
 
 async def _diff_base(cwd: Path) -> list[str]:
     """So với HEAD để thấy cả thay đổi đã stage; repo chưa có commit thì so với index rỗng."""
-    code, _, _ = await run(["git", "rev-parse", "--verify", "--quiet", "HEAD"], cwd)
+    code, _, _ = await _run_git(cwd, "rev-parse", "--verify", "--quiet", "HEAD")
     if code == 0:
         return ["HEAD"]
     # Hash cố định của cây rỗng trong git: diff thư mục làm việc với nó = mọi file đang track.
@@ -43,15 +78,23 @@ def _relative_status(line: str, prefix: str) -> str:
 
 
 async def git_summary(cwd: Path) -> dict:
+    """Không ném lỗi git: hàm này chạy SAU khi Codex xong, lỗi ở đây không được làm mất báo cáo."""
+    try:
+        return await _summary(cwd)
+    except GitError as e:
+        return {"git": True, "git_error": f"{e}. Không biết file nào đã đổi: hãy tự kiểm tra bằng git status."}
+
+
+async def _summary(cwd: Path) -> dict:
     if not await is_git_repo(cwd):
         return {"git": False}
-    _, prefix, _ = await run(["git", "-c", "core.quotepath=off", "rev-parse", "--show-prefix"], cwd)
-    _, status, _ = await run(["git", "-c", "core.quotepath=off", "status", "--porcelain", "--", "."], cwd)
-    _, stat, _ = await run(["git", "diff", "--relative", *await _diff_base(cwd), "--stat"], cwd)
+    prefix = await _git(cwd, "rev-parse", "--show-prefix")
+    status = await _git(cwd, "status", "--porcelain", "--", ".")
+    stat = await _git(cwd, "diff", "--relative", *await _diff_base(cwd), *_STAT)
     # Không strip() cả khối: dòng đầu " M a.py" sẽ mất dấu cách và lệch cột.
     lines = [_relative_status(ln, prefix.strip()) for ln in status.splitlines() if ln.strip()]
     changed = [ln for ln in lines if not _is_junk(ln[3:])]
-    result = {"git": True, "changed_files": changed, "diff_stat": stat.strip()}
+    result = {"git": True, **cap("changed_files", changed), "diff_stat": stat.strip()}
     if len(changed) != len(lines):
         result["ignored_junk_files"] = len(lines) - len(changed)
     return result
@@ -80,16 +123,15 @@ async def git_diff(cwd: Path, max_chars: int, paths: list[str] | None = None, ov
         return {"git": False, "note": "Không phải git repo — hãy đọc trực tiếp các file Codex báo đã sửa."}
     base = await _diff_base(cwd)
     only = ["--", *paths] if paths else []
-    _, diff, _ = await run(["git", "diff", "--relative", *base, *only], cwd)
+    diff = await _git(cwd, "diff", "--relative", *base, *only)
     stat = ""
     if overflow == "stat" and len(diff) > max_chars:
-        _, stat, _ = await run(["git", "-c", "core.quotepath=off", "diff", "--relative", *base, "--stat", *only], cwd)
-    _, untracked, _ = await run(["git", "-c", "core.quotepath=off", "ls-files", "--others", "--exclude-standard", *only], cwd)
-    files = untracked.strip().splitlines()
-    kept = [f for f in files if not _is_junk(f)]
-    result = {**_fit_diff(diff, stat, max_chars, overflow), "untracked_files": kept}
-    if len(kept) != len(files):
-        result["ignored_junk_files"] = len(files) - len(kept)
+        stat = await _git(cwd, "diff", "--relative", *base, *_STAT, *only)
+    untracked = await _git(cwd, "ls-files", "-z", "--others", "--exclude-standard", *only)
+    kept = _names(untracked)
+    result = {**_fit_diff(diff, stat, max_chars, overflow), **cap("untracked_files", kept)}
+    if junk := untracked.count("\0") - len(kept):
+        result["ignored_junk_files"] = junk
     return result
 
 
@@ -101,11 +143,9 @@ async def changed_paths(cwd: Path) -> list[str]:
     """
     if not await is_git_repo(cwd):
         return []
-    q = ["git", "-c", "core.quotepath=off"]  # giữ nguyên tên file có dấu tiếng Việt
-    _, names, _ = await run([*q, "diff", "--relative", *await _diff_base(cwd), "--name-only"], cwd)
-    _, untracked, _ = await run([*q, "ls-files", "--others", "--exclude-standard"], cwd)
-    paths = dict.fromkeys(names.strip().splitlines() + untracked.strip().splitlines())
-    return [p for p in paths if p and not _is_junk(p)]
+    names = await _git(cwd, "diff", "--relative", *await _diff_base(cwd), "--name-only", "-z")
+    untracked = await _git(cwd, "ls-files", "-z", "--others", "--exclude-standard")
+    return list(dict.fromkeys(_names(names) + _names(untracked)))
 
 
 async def tracked_files(cwd: Path) -> list[str] | None:
@@ -120,32 +160,39 @@ async def head_time(cwd: Path) -> float | None:
     return float(out.strip()) if code == 0 and out.strip().isdigit() else None
 
 
-async def path_diff(cwd: Path, path: str) -> tuple[str, bool]:
-    """Diff của một file so với HEAD; file chưa track thì cả nội dung thành dòng `+`.
-
-    Trả (diff, is_new). Không đọc symlink: Codex có thể tạo symlink trỏ tới file bí mật ngoài dự án.
-    """
-    if path.startswith("-"):  # tên file từ git; vẫn chặn để git không hiểu thành cờ
-        return "", False
-    _, diff, _ = await run(
-        ["git", "diff", "--relative", "--no-color", "--no-ext-diff", *await _diff_base(cwd), "--", path], cwd
-    )
-    if diff:
-        return diff, False
-    _, tracked, _ = await run(["git", "ls-files", "--", path], cwd)
-    f = cwd / path
-    if tracked.strip() or f.is_symlink() or not f.is_file():
-        return "", False
-    return _new_file_diff(f, path), True
-
-
 def _new_file_diff(f: Path, path: str) -> str:
     """Diff của file chưa track: cả nội dung là dòng mới (file nhị phân chỉ ghi tên, như git)."""
-    data = f.read_bytes()
+    try:
+        data = f.read_bytes()
+    except OSError as e:  # đang bị tiến trình khác khoá, không có quyền đọc...
+        return f"{path}: new file, could not be read ({type(e).__name__})\n"
     if b"\0" in data[:8000]:
         return f"Binary files /dev/null and b/{path} differ\n"
     lines = data.decode("utf-8", errors="replace").splitlines()
     return f"--- /dev/null\n+++ b/{path}\n" + "".join(f"+{ln}\n" for ln in lines)
+
+
+async def file_diffs(cwd: Path, max_new_bytes: int | None = None) -> list[tuple[str, str, bool]]:
+    """Diff từng file so với HEAD: [(đường dẫn, diff, là file mới)]. File chưa track: cả nội dung là dòng `+`.
+
+    Chỉ gọi git vài lần cho cả dự án, không phải cho từng file (Codex có thể tạo hàng nghìn file).
+    File mới lớn hơn `max_new_bytes` thì không đọc, diff rỗng.
+    """
+    fmt = ["--relative", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/"]
+    tracked = await _git(cwd, "diff", *fmt, *await _diff_base(cwd))
+    # Dòng nội dung trong diff luôn bắt đầu bằng ' ', '+', '-' hoặc '\\' nên chỉ tách đúng ở đầu mỗi file.
+    out = [(p.split("\n", 1)[0].rsplit(" b/", 1)[-1].strip('"'), p, False)
+           for p in re.split(r"(?m)^(?=diff --git )", tracked) if p.strip()]
+    for path in _names(await _git(cwd, "ls-files", "-z", "--others", "--exclude-standard")):
+        f = cwd / path
+        if f.is_symlink() or not f.is_file():  # Codex có thể tạo symlink trỏ tới file bí mật ngoài dự án
+            text = f"{path}: new symlink or special file, content not shown\n"
+        elif max_new_bytes is not None and f.stat().st_size > max_new_bytes:
+            text = ""
+        else:
+            text = _new_file_diff(f, path)
+        out.append((path, text, True))
+    return [d for d in out if not _is_junk(d[0])]
 
 
 async def review_diff(cwd: Path, max_chars: int) -> dict:
@@ -154,26 +201,9 @@ async def review_diff(cwd: Path, max_chars: int) -> dict:
     Vượt `max_chars` thì bỏ nguyên file (một file quá lớn không chiếm chỗ của các file khác), chỗ còn
     dư dành cho phần đầu của file bị bỏ đầu tiên. `omitted` = mọi file không hiện đủ, để báo reviewer.
     """
-    q = ["git", "-c", "core.quotepath=off"]
-    fmt = ["--relative", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/"]
-    _, tracked, _ = await run([*q, "diff", *fmt, *await _diff_base(cwd)], cwd)
-    # Dòng nội dung trong diff luôn bắt đầu bằng ' ', '+', '-' hoặc '\\' nên chỉ tách đúng ở đầu mỗi file.
-    parts = [(p.split("\n", 1)[0].rsplit(" b/", 1)[-1].strip('"'), p)
-             for p in re.split(r"(?m)^(?=diff --git )", tracked) if p.strip()]
-    _, untracked, _ = await run([*q, "ls-files", "--others", "--exclude-standard"], cwd)
-    for path in untracked.splitlines():
-        f = cwd / path
-        if f.is_symlink() or not f.is_file():  # symlink có thể trỏ tới file bí mật ngoài dự án
-            parts.append((path, f"{path}: new symlink or special file, content not shown\n"))
-        elif f.stat().st_size > 4 * max_chars:  # chắc chắn không vừa (tối đa 4 byte/ký tự): khỏi đọc
-            parts.append((path, ""))
-        else:
-            parts.append((path, _new_file_diff(f, path)))
-
     shown, omitted, room = [], [], max_chars
-    for path, text in parts:
-        if _is_junk(path):
-            continue
+    # UTF-8 tối đa 4 byte/ký tự: file mới lớn hơn mức này chắc chắn không vừa, khỏi đọc.
+    for path, text, _ in await file_diffs(cwd, max_new_bytes=4 * max_chars):
         if text and len(text) <= room:
             shown.append(text)
             room -= len(text)
@@ -186,11 +216,21 @@ async def review_diff(cwd: Path, max_chars: int) -> dict:
 
 
 def file_hashes(cwd: Path, paths: list[str]) -> dict[str, str]:
-    """Hash nội dung từng file (file đã bị xoá có hash rỗng) để biết ai sửa file nào."""
+    """Hash nội dung từng file (file đã bị xoá có hash rỗng) để biết ai sửa file nào.
+
+    File không đọc được (đang bị khoá, không có quyền) thì dùng kích thước + giờ sửa thay cho nội dung.
+    """
     out = {}
     for p in paths:
         f = cwd / p
-        out[p] = hashlib.sha1(f.read_bytes()).hexdigest() if f.is_file() else ""
+        try:
+            out[p] = hashlib.sha1(f.read_bytes()).hexdigest() if f.is_file() else ""
+        except OSError:
+            try:
+                st = f.stat()
+                out[p] = f"unreadable:{st.st_size}:{st.st_mtime_ns}"
+            except OSError:
+                out[p] = "unreadable"
     return out
 
 
@@ -202,8 +242,7 @@ async def fingerprint(cwd: Path) -> str:
 
 async def branch_files(repo: Path, base: str, branch: str) -> list[str]:
     """File khác nhau giữa commit `base` và nhánh `branch`."""
-    _, out, _ = await run(["git", "-c", "core.quotepath=off", "diff", "--name-only", f"{base}..{branch}"], repo)
-    return [p for p in out.strip().splitlines() if p and not _is_junk(p)]
+    return _names(await _git(repo, "diff", "--name-only", "-z", f"{base}..{branch}"))
 
 
 async def branch_diff(
@@ -217,15 +256,15 @@ async def branch_diff(
         raise ValueError(f"Không tìm thấy nhánh {branch} hoặc điểm chung với HEAD: {err.strip()}")
     base = base.strip()
     only = ["--", *paths] if paths else []
-    _, diff, _ = await run(["git", "diff", f"{base}..{branch}", *only], repo)
+    diff = await _git(repo, "diff", f"{base}..{branch}", *only)
     stat = ""
     if overflow == "stat" and len(diff) > max_chars:
-        _, stat, _ = await run(["git", "-c", "core.quotepath=off", "diff", "--stat", f"{base}..{branch}", *only], repo)
-    _, log, _ = await run(["git", "log", "--oneline", f"{base}..{branch}"], repo)
+        stat = await _git(repo, "diff", *_STAT, f"{base}..{branch}", *only)
+    log = await _git(repo, "log", "--oneline", f"{base}..{branch}")
     return {
         "branch": branch,
         "base": base,
-        "commits": log.strip().splitlines(),
-        "files": await branch_files(repo, base, branch),
+        **cap("commits", log.strip().splitlines()),
+        **cap("files", await branch_files(repo, base, branch)),
         **_fit_diff(diff, stat, max_chars, overflow),
     }

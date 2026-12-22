@@ -148,6 +148,7 @@ implementer làm theo plan ─► tester viết test ─► server chạy verify
 | `tester_touched_source` | Tester sửa file nguồn (không tự hoàn tác; xem `tester_source_files`) |
 | `verify_timeout` / `final_verify_failed` | Lệnh kiểm tra quá giờ / lệnh đầy đủ ở cuối không đạt |
 | `codex_budget_exhausted` / `time_budget_exhausted` | Hết lượt / hết giờ |
+| `error` | Lỗi bất ngờ giữa chừng (xem `error`); báo cáo các bước đã chạy vẫn còn trong `steps` |
 | `implementer_failed`, `tester_failed`, `reviewer_failed`, `no_session_id` | Codex lỗi hoặc không lấy được phiên |
 
 Tiết kiệm lượt: tắt `write_tests` (không viết test) hoặc `review` (không review). Dù `status` là `passed`, Claude vẫn nên tự xem diff trước khi báo bạn.
@@ -227,6 +228,7 @@ Mọi thứ tool trả về đều đi vào ngữ cảnh của Claude, nên brid
 
 - **Báo cáo của Codex** ngắn theo mẫu (Done / Files changed / Verification / Problems), tối đa 2.000 ký tự: dài hơn thì bỏ khúc giữa, giữ phần đầu và phần cuối (nơi có câu hỏi và dòng `VERDICT`).
 - **Diff** quá 12.000 ký tự thì chỉ trả `diff_stat` (file nào đổi bao nhiêu dòng); Claude xem tiếp từng file bằng `paths`.
+- **Danh sách file** dài quá 100 thì bị cắt, kèm tổng số ở `<tên>_total` (ví dụ `changed_files_total`). Git lỗi hoặc quá giờ thì có `git_error`, không bị hiểu nhầm là "không có thay đổi".
 - **`codex_run_team`**: chỉ bước cuối và lần review cuối có `report` đầy đủ; các bước khác chỉ có `brief` (mục câu hỏi/lỗi của báo cáo). **`codex_run_parallel`**: mỗi việc trả `brief`.
 - **Bản đầy đủ** luôn nằm trong `<dự án>/.codex-bridge/` (đường dẫn ở `report_log`, `plan_log`, `log`). Xem lại bằng `codex_history`. Log cũ được nén theo tháng vào `archive-YYYYMM.zip`.
 - **Diff và tiến độ chi tiết** không trả về cho Claude mà ghi ra trang [plan view](#xem-tiến-độ-bằng-hình-plan-view); tool chỉ thêm đường dẫn `plan_view`.
@@ -359,6 +361,7 @@ Tất cả đều tuỳ chọn. Đặt bằng `-e TÊN=giá_trị` khi `claude m
 | Báo không chạy được `codex` | Đặt `CODEX_BIN` trỏ tới `codex.cmd` (xem `where codex`) |
 | "… nằm ngoài CODEX_ALLOWED_ROOTS" | Thêm thư mục dự án vào `CODEX_ALLOWED_ROOTS` rồi đăng ký lại server |
 | "… không nằm trong CODEX_VERIFY_ALLOW" | Dùng chương trình có trong danh sách, hoặc thêm vào `CODEX_VERIFY_ALLOW` |
+| "… có ký tự đặc biệt của cmd.exe" | Trên Windows, `npm`/`npx`/`yarn` chạy qua cmd.exe nên `verify_cmd` không được chứa `& \| < > ^ % "`. Đưa lệnh vào script trong `package.json` |
 | Kết quả có `warning` "Không đọc được session_id" | Codex CLI có thể đã đổi định dạng output; `codex_followup` không dùng được cho lần đó, giao lại bằng `codex_run_plan` và báo lỗi cho repo |
 | `timed_out: true` | Việc quá dài: chia plan nhỏ hơn, hoặc tăng `timeout_sec` / `CODEX_TIMEOUT_SEC`; nếu có `session_id` thì followup để làm tiếp |
 | Gemini không trả lời, bước reviewer hoặc implementer có `fallback` | agy chưa cài, chưa đăng nhập hoặc hết hạn mức; lượt đó đã tự dùng Codex. Kiểm tra bằng `agy --version` |
