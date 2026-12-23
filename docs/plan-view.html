@@ -6,45 +6,41 @@
 <title>Kế hoạch sửa code</title>
 <style>
   :root {
-    --bg: #f7f7f5; --card: #fff; --text: #1f2328; --muted: #6b7280; --line: #d6d6d2;
-    --todo: #3b82f6; --doing: #eab308; --done: #22c55e; --impact: #f97316; --idle: #e5e7eb;
+    color-scheme: light dark;
+    --bg: #f4f5f7; --card: #fff; --text: #1b1f24; --muted: #5c6470; --line: #d9dce1; --idle: #eceef1;
+    --todo: #2563eb; --doing: #a16207; --done: #15803d; --impact: #c2410c; --fail: #dc2626;
   }
   @media (prefers-color-scheme: dark) {
-    :root { --bg: #16181d; --card: #1f2229; --text: #e6e6e6; --muted: #9aa0aa; --line: #343842; --idle: #2b2f38; }
+    :root { --bg: #14161a; --card: #1c1f25; --text: #e8eaed; --muted: #9aa2ae; --line: #31363f; --idle: #282c34;
+            --todo: #6ea8fe; --doing: #f2c14e; --done: #4cc38a; --impact: #ff9d5c; --fail: #f87171; }
   }
   * { box-sizing: border-box; }
   body { margin: 0; font: 14px/1.5 system-ui, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
-  main { max-width: 1100px; margin: 0 auto; padding: 24px; }
-  header { display: flex; flex-wrap: wrap; gap: 12px; align-items: baseline; justify-content: space-between; }
-  h1 { font-size: 22px; margin: 0; }
-  h2 { font-size: 15px; margin: 0 0 12px; color: var(--muted); font-weight: 600; }
-  .meta { color: var(--muted); font-size: 13px; }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-top: 16px; }
-  .progress { height: 8px; background: var(--idle); border-radius: 4px; overflow: hidden; margin-top: 12px; }
-  .progress > div { height: 100%; background: var(--done); transition: width .3s; }
-  .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; color: var(--muted); margin-bottom: 14px; }
-  .legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; background: var(--c); }
-  .layers { display: flex; flex-direction: column; align-items: center; gap: 0; }
-  .node { min-width: 110px; padding: 7px 12px; border-radius: 8px; text-align: center; border: 2px solid transparent;
-          background: var(--idle); font-family: ui-monospace, Consolas, monospace; font-size: 13px; cursor: default; position: relative; }
-  .node.todo   { background: color-mix(in srgb, var(--todo) 22%, var(--card));   border-color: var(--todo); }
-  .node.doing  { background: color-mix(in srgb, var(--doing) 28%, var(--card));  border-color: var(--doing); }
-  .node.done   { background: color-mix(in srgb, var(--done) 22%, var(--card));   border-color: var(--done); }
-  .node.impact { background: color-mix(in srgb, var(--impact) 15%, var(--card)); border-color: var(--impact); border-style: dashed; }
-  .node .n { position: absolute; top: -8px; right: -8px; background: var(--text); color: var(--card); border-radius: 9px;
-             font-size: 11px; min-width: 18px; height: 18px; line-height: 18px; padding: 0 4px; }
-  .node.hl { outline: 3px solid var(--text); outline-offset: 2px; }
-  /* File thật sự đã bị sửa (hook ghi vào "touched"). */
-  .node.touched::after, .chip.touched::after { content: "✎"; margin-left: 5px; color: var(--done); font-weight: 700; }
-  .node.fresh { box-shadow: 0 0 0 4px color-mix(in srgb, var(--done) 45%, transparent); }
-  .chip.touched { background: color-mix(in srgb, var(--done) 25%, var(--card)); }
-  .box .edited { margin-top: 8px; font-size: 12px; color: var(--done); font-weight: 600; }
+  main { max-width: 1280px; margin: 0 auto; padding: 24px 20px 48px; }
+  header { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: flex-start; justify-content: space-between; }
+  header > div:first-child { flex: 1 1 420px; min-width: 0; }
+  h1 { font-size: 24px; line-height: 1.25; margin: 0 0 4px; overflow-wrap: anywhere; }
+  h2 { font-size: 16px; margin: 0 0 12px; font-weight: 650; }
+  .meta { color: var(--muted); font-size: 13px; font-weight: 400; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin-top: 16px; }
+  button { font: inherit; color: inherit; }
+  .btn { font-size: 13px; padding: 4px 12px; border-radius: 7px; cursor: pointer; border: 1px solid var(--line); background: var(--card); color: var(--text); }
+  .btn:hover { background: var(--idle); }
+  :focus-visible { outline: 2px solid var(--todo); outline-offset: 2px; }
+  /* Tiến độ: mỗi bước một đoạn. */
+  .progress { display: flex; gap: 4px; margin-top: 14px; }
+  .progress i { flex: 1; height: 8px; border-radius: 4px; background: var(--idle); }
+  .progress i.done { background: var(--done); } .progress i.doing { background: var(--doing); }
+  .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; margin-top: 16px; }
+  .cols > .card { margin-top: 0; }
+  @media (max-width: 860px) { .cols { grid-template-columns: minmax(0, 1fr); } }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); margin: 14px 0 0; padding-top: 12px; border-top: 1px solid var(--line); }
+  .legend b { color: var(--c); margin-right: 4px; }
   /* Chỗ đã sửa: nhóm theo bước, mỗi file một dòng, bấm mở diff. */
   .group { margin-bottom: 18px; }
   .group:last-child { margin-bottom: 0; }
   .edithead { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
-  .edithead button { font: inherit; font-size: 12px; padding: 2px 10px; border-radius: 6px; cursor: pointer;
-                     border: 1px solid var(--line); background: var(--card); color: var(--text); }
   details.group > summary { cursor: pointer; list-style: none; display: flex; gap: 10px; align-items: baseline; padding: 4px 0; }
   details.group > summary::-webkit-details-marker { display: none; }
   details.group > summary::before { content: "▸"; color: var(--muted); }
@@ -52,7 +48,7 @@
   details.group > summary .sum { color: var(--muted); font-size: 12px; white-space: nowrap; }
   .group h3 { font-size: 14px; margin: 0; display: inline; }
   .group .why { color: var(--muted); font-size: 13px; margin-bottom: 8px; }
-  .group.flash { animation: flash 1.2s; border-radius: 8px; }
+  .flash { animation: flash 1.2s; border-radius: 8px; }
   @keyframes flash { 0% { background: color-mix(in srgb, var(--doing) 30%, transparent); } 100% { background: transparent; } }
   details.edit { border: 1px solid var(--line); border-radius: 8px; margin-bottom: 6px; overflow: hidden; }
   details.edit summary { cursor: pointer; padding: 7px 10px; display: flex; gap: 10px; align-items: baseline; list-style: none; }
@@ -62,7 +58,7 @@
   details.edit summary:hover { background: var(--idle); }
   .edit .f { font-family: ui-monospace, Consolas, monospace; font-weight: 600; }
   .add { color: var(--done); font-family: ui-monospace, Consolas, monospace; }
-  .del { color: #ef4444; font-family: ui-monospace, Consolas, monospace; }
+  .del { color: var(--fail); font-family: ui-monospace, Consolas, monospace; }
   .tag { font-size: 11px; padding: 0 6px; border-radius: 4px; background: var(--idle); color: var(--muted); }
   .tag.codex { background: color-mix(in srgb, #a855f7 25%, var(--card)); color: var(--text); }
   .tag.warn { background: color-mix(in srgb, var(--impact) 25%, var(--card)); color: var(--text); }
@@ -71,7 +67,7 @@
              border-top: 1px solid var(--line); background: color-mix(in srgb, var(--bg) 60%, var(--card)); }
   pre.diff span { display: block; padding: 0 12px; white-space: pre; }
   pre.diff .a { background: color-mix(in srgb, var(--done) 16%, transparent); }
-  pre.diff .d { background: color-mix(in srgb, #ef4444 16%, transparent); }
+  pre.diff .d { background: color-mix(in srgb, var(--fail) 16%, transparent); }
   pre.diff .h { color: var(--todo); }
   pre.diff .m { color: var(--muted); }
   .cut { color: var(--muted); font-size: 12px; padding: 6px 12px; border-top: 1px dashed var(--line); }
@@ -83,7 +79,7 @@
   details.run[open] > summary::before { content: "▾"; }
   .run .tool { font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: var(--muted); }
   .run .rt { font-weight: 600; }
-  .badge { font-size: 12px; padding: 1px 8px; border-radius: 10px; font-weight: 600; color: #1f2328; background: var(--c); }
+  .badge { font-size: 12px; padding: 1px 8px; border-radius: 10px; font-weight: 600; color: var(--card); background: var(--c); }
   .run .meta2 { margin-left: auto; color: var(--muted); font-size: 12px; }
   .rnd { display: grid; grid-template-columns: 90px 1fr; gap: 8px; padding: 6px 0; border-top: 1px dashed var(--line); }
   .rnd .rl { color: var(--muted); font-size: 13px; padding-top: 3px; }
@@ -91,7 +87,7 @@
   .chips2 .to { color: var(--muted); }
   .ev { --c: var(--idle); font: inherit; font-size: 13px; padding: 3px 10px; border-radius: 14px; cursor: pointer; color: var(--text);
         border: 2px solid var(--c); background: color-mix(in srgb, var(--c) 18%, var(--card)); }
-  .ev.ok { --c: var(--done); } .ev.fail { --c: #ef4444; } .ev.warn { --c: var(--impact); }
+  .ev.ok { --c: var(--done); } .ev.fail { --c: var(--fail); } .ev.warn { --c: var(--impact); }
   .ev.running { --c: var(--doing); animation: pulse 1.6s infinite; } .ev.wait { --c: var(--line); color: var(--muted); }
   .ev .tk { margin-left: 6px; font-size: 11px; color: var(--muted); }
   .ev.sel { outline: 2px solid var(--text); outline-offset: 1px; }
@@ -116,47 +112,58 @@
   .log li { display: grid; grid-template-columns: 70px 60px 1fr; gap: 8px; padding: 4px 0; border-bottom: 1px dashed var(--line); }
   .log .t { color: var(--muted); font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
   .log .f { font-family: ui-monospace, Consolas, monospace; }
-  /* Ô thư mục: viền theo trạng thái "nặng" nhất của file bên trong. */
-  .dirs { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
-  .dir { border: 2px solid var(--line); border-radius: 10px; padding: 10px 12px; cursor: pointer; background: var(--card); }
-  .dir.todo { border-color: var(--todo); } .dir.doing { border-color: var(--doing); }
-  .dir.done { border-color: var(--done); } .dir.impact { border-color: var(--impact); border-style: dashed; }
-  .dir .dh { display: flex; justify-content: space-between; gap: 8px; font-family: ui-monospace, Consolas, monospace; }
-  .dir .cnt, .sub i { color: var(--muted); font-size: 12px; font-style: normal; }
-  .dir .files { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
-  .dir .files .node { min-width: 0; padding: 3px 8px; font-size: 12px; text-align: left; }
-  .subs { display: flex; flex-wrap: wrap; gap: 4px; }
-  .sub { font-family: ui-monospace, Consolas, monospace; font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--idle); color: var(--muted); }
-  .sub.hot { color: var(--text); background: color-mix(in srgb, var(--todo) 20%, var(--card)); }
-  .dir .sub.more { display: none; } .dir.all .sub.more { display: inline; }
-  .others { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; padding-top: 14px; border-top: 1px dashed var(--line); }
-  /* Dải bước: mỗi bước một thẻ, nối nhau bằng đường kẻ đi qua vòng số. */
-  ol.flow { margin: 0; padding: 4px 0 8px; list-style: none; display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px;
-            overflow: hidden; /* đường nối đầu hàng thứ 2 trở đi không thò ra ngoài khung */ }
-  li.step { position: relative; display: flex; flex-direction: column; align-items: center; cursor: pointer; --c: var(--todo); }
-  li.step.doing { --c: var(--doing); }
-  li.step.done  { --c: var(--done); }
-  li.step::before { content: ""; position: absolute; top: 17px; left: calc(-50% - 7px); right: 50%; height: 3px; background: var(--line); z-index: 0; }
-  li.step.done::before, li.step.doing::before { background: var(--done); }
-  li.step:first-child::before { display: none; }
-  .dot { position: relative; z-index: 1; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center;
-         font-weight: 700; background: var(--card); border: 3px solid var(--c); color: var(--c); }
-  li.step.done .dot { background: var(--done); color: #fff; }
-  li.step.doing .dot { background: var(--doing); color: #1f2328; animation: pulse 1.6s infinite; }
+  /* Cây thư mục: màu theo trạng thái "nặng" nhất của file bên trong. */
+  .todo { --c: var(--todo); } .doing { --c: var(--doing); } .done { --c: var(--done); } .impact { --c: var(--impact); }
+  .tree { font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+  .tree .kids { margin-left: 8px; padding-left: 10px; border-left: 1px solid var(--line); }
+  .row { --c: var(--muted); display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 3px 8px; border: 0; border-radius: 6px;
+         background: none; text-align: left; transition: opacity .15s; }
+  .row.todo { --c: var(--todo); } .row.doing { --c: var(--doing); } .row.done { --c: var(--done); } .row.impact { --c: var(--impact); }
+  .row .nm { min-width: 0; overflow-wrap: anywhere; }
+  .row .rt { margin-left: auto; display: flex; gap: 8px; align-items: baseline; white-space: nowrap; font-size: 12px; color: var(--muted); }
+  .row .ic { flex: none; width: 12px; text-align: center; color: var(--c); font-weight: 700; }
+  summary.row { cursor: pointer; list-style: none; }
+  summary.row::-webkit-details-marker { display: none; }
+  summary.row .ic::before { content: "▸"; } details[open] > summary.row .ic::before { content: "▾"; }
+  .row.dir .nm { font-weight: 650; } .row.hot .nm { color: var(--c); }
+  .row.idle .nm { font-weight: 400; color: var(--muted); }
+  .row.file.on { background: color-mix(in srgb, var(--c) 11%, transparent); margin: 2px 0; }
+  .row.file.doing { font-weight: 650; }
+  .row.fresh { box-shadow: inset 3px 0 0 var(--c); }
+  button.row { cursor: pointer; } button.row:hover, summary.row:hover { background: var(--idle); }
+  .row.hl { background: color-mix(in srgb, var(--c) 28%, transparent); }
+  .tree.filter .row:not(.hit) { opacity: .3; }
+  .filterbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px;
+               padding: 6px 6px 6px 12px; border-radius: 8px; background: var(--idle); font-size: 13px; }
+  .filterbar[hidden] { display: none; }
+  /* Các bước: danh sách dọc, vòng số nối nhau bằng đường kẻ. */
+  ol.flow { margin: 0; padding: 0; list-style: none; }
+  li.step { position: relative; display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 10px; padding-bottom: 8px; cursor: pointer; }
+  li.step:not(:last-child)::before { content: ""; position: absolute; left: 14px; top: 34px; bottom: -6px; width: 2px; background: var(--line); }
+  li.step.done:not(:last-child)::before { background: var(--done); }
+  .dot { position: relative; margin-top: 6px; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center;
+         font-weight: 700; background: var(--card); border: 2px solid var(--c); color: var(--c); }
+  li.step.done .dot, li.step.doing .dot { background: var(--c); color: var(--card); }
+  li.step.doing .dot { animation: pulse 1.6s infinite; }
   @keyframes pulse { 0%,100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--doing) 60%, transparent); }
                      50% { box-shadow: 0 0 0 8px transparent; } }
-  .box { margin-top: 10px; width: 100%; flex: 1; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line);
-         border-top: 4px solid var(--c); background: color-mix(in srgb, var(--c) 7%, var(--card)); transition: transform .15s; }
-  li.step:hover .box { transform: translateY(-2px); border-color: var(--c); }
-  .box .st { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--c); font-weight: 700; }
-  .box .text { font-weight: 600; margin: 2px 0 6px; }
-  li.step.done .box .text { color: var(--muted); }
-  .chips { display: flex; flex-wrap: wrap; gap: 4px; }
-  .chip { font-family: ui-monospace, Consolas, monospace; font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--idle); }
-  .box .note { color: var(--muted); font-size: 12px; margin-top: 6px; }
+  .box { padding: 8px 12px; border-radius: 9px; border: 1px solid transparent; }
+  li.step:hover .box { background: var(--idle); }
+  li.step.doing .box { border-color: var(--c); background: color-mix(in srgb, var(--c) 9%, var(--card)); }
+  li.step.sel .box { border-color: var(--text); }
+  .stepbtn { display: block; width: 100%; padding: 0; border: 0; background: none; text-align: left; font-weight: 650; cursor: pointer; overflow-wrap: anywhere; }
+  .box .st { font-size: 12px; color: var(--muted); } .box .st b { color: var(--c); }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+  li.step.done:not(.sel) .chips { display: none; }
+  .chip { font-family: ui-monospace, Consolas, monospace; font-size: 12px; padding: 1px 7px; border-radius: 5px; background: var(--idle); overflow-wrap: anywhere; }
+  .chip.touched { background: color-mix(in srgb, var(--done) 20%, var(--card)); }
+  .chip.touched::before { content: "✓ "; color: var(--done); font-weight: 700; }
+  .box .note { color: var(--muted); font-size: 13px; margin-top: 4px; }
+  .box .go { margin-top: 8px; }
   .empty { color: var(--muted); }
-  .tools { display: flex; gap: 12px; align-items: center; font-size: 13px; color: var(--muted); }
+  .tools { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; font-size: 13px; color: var(--muted); }
+  .tools input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
+  .tools input[type=file]:focus-visible + .btn { outline: 2px solid var(--todo); outline-offset: 2px; }
   code { font-family: ui-monospace, Consolas, monospace; }
 </style>
 </head>
@@ -169,20 +176,36 @@
     </div>
     <div class="tools">
       <label><input type="checkbox" id="auto"> Tự làm mới (5s)</label>
-      <label>Mở file khác <input type="file" id="pick" accept=".js,.json"></label>
+      <label><input type="file" id="pick" accept=".js,.json"><span class="btn">Mở kế hoạch khác…</span></label>
     </div>
   </header>
-  <div class="progress"><div id="bar" style="width:0"></div></div>
+  <div class="progress" id="bar" aria-hidden="true"></div>
 
   <section class="card now" id="nowcard">
     <h2 id="nowhead">Đang làm</h2>
     <div id="now"></div>
   </section>
 
-  <section class="card">
-    <h2>Các bước</h2>
-    <ol class="flow" id="steps"></ol>
-  </section>
+  <div class="cols">
+    <section class="card">
+      <h2>Các bước <span class="meta">· bấm một bước để lọc cây thư mục</span></h2>
+      <ol class="flow" id="steps"></ol>
+    </section>
+
+    <section class="card">
+      <h2>Cây thư mục <span class="meta" id="treemeta"></span></h2>
+      <div class="filterbar" id="filterbar" hidden><span id="filtertext"></span><button class="btn" id="unfilter">Bỏ lọc</button></div>
+      <div class="tree" id="tree"></div>
+      <div class="legend">
+        <span style="--c:var(--todo)"><b>○</b>Sẽ sửa</span>
+        <span style="--c:var(--doing)"><b>●</b>Đang sửa</span>
+        <span style="--c:var(--done)"><b>✓</b>Đã xong</span>
+        <span style="--c:var(--impact)"><b>◇</b>Bị ảnh hưởng</span>
+        <span style="--c:var(--muted)"><b>✎</b>Sửa ngoài kế hoạch</span>
+        <span>Có +/−: đã sửa thật, bấm để xem diff</span>
+      </div>
+    </section>
+  </div>
 
   <section class="card" id="runcard">
     <h2>Tiến độ Codex (nhóm vai / song song)</h2>
@@ -191,24 +214,10 @@
 
   <section class="card" id="editcard">
     <div class="edithead">
-      <h2>Chỗ đã sửa (bấm vào file để xem diff so với HEAD)</h2>
-      <span><button id="openall">Mở hết</button> <button id="closeall">Đóng hết</button></span>
+      <h2>Chỗ đã sửa <span class="meta">· bấm vào file để xem diff so với HEAD</span></h2>
+      <span><button class="btn" id="openall">Mở hết</button> <button class="btn" id="closeall">Đóng hết</button></span>
     </div>
     <div id="edits"></div>
-  </section>
-
-  <section class="card">
-    <h2>Thư mục bị đụng tới <span class="meta" id="treemeta"></span></h2>
-    <div class="legend">
-      <span style="--c:var(--todo)">Sẽ sửa</span>
-      <span style="--c:var(--doing)">Đang sửa</span>
-      <span style="--c:var(--done)">Đã xong</span>
-      <span style="--c:var(--impact)">Bị ảnh hưởng</span>
-      <span style="--c:var(--idle)">Không đụng</span>
-      <span style="--c:transparent">✎ = file đã sửa thật · bấm ô để xem hết thư mục con</span>
-    </div>
-    <div class="dirs" id="dirs"></div>
-    <div class="others" id="idle"></div>
   </section>
 
   <section class="card" id="logcard">
@@ -222,64 +231,153 @@
 <script>
 const RANK = { impact: 1, done: 2, todo: 3, doing: 4 };
 const LABEL = { todo: "Chưa làm", doing: "Đang làm", done: "Xong" };
-const IDLE_MAX = 30;  // thư mục cấp 1 không bị đụng: hiện tối đa ngần này
+const ICON = { todo: "○", doing: "●", done: "✓", impact: "◇" };
+const IDLE_MAX = 6;  // nhiều thư mục không đụng hơn mức này thì gom vào một dòng, bấm để mở
+let sel = null, selTitle = "";  // bước đang chọn để lọc cây
 
 // Đường dẫn chuẩn hoá: "a\\b.py", "./a/b.py" -> "a/b.py".
 function key(path) {
   return String(path).replace(/\\/g, "/").replace(/^\.\//, "");
 }
-const dirOf = p => p.split("/").slice(0, -1).join("/");
-const topOf = d => d.split("/")[0];
 
-// Ô theo thư mục cấp 1 của dự án (cây thật từ git ls-files trong plan.tree), tô theo file trong kế hoạch.
-function renderDirs(plan, state, stepsOf, touchedSet, fresh) {
-  const counts = Object.assign({}, (plan && plan.tree && plan.tree.dirs) || {});
-  Object.keys(state).forEach(f => { const d = dirOf(f); if (!(d in counts)) counts[d] = 0; });
-  const tops = new Map();
-  Object.entries(counts).forEach(([d, n]) => {
-    const t = topOf(d), g = tops.get(t) || { name: t, total: 0, subs: new Map(), files: [] };
-    g.total += n;
-    const sub = d.split("/")[1];
-    if (sub) g.subs.set(sub, (g.subs.get(sub) || 0) + n);
-    tops.set(t, g);
+// Mỗi file: lần sửa mới nhất và nhóm chứa nó (diff luôn so với HEAD nên lần mới nhất đã gồm các lần trước).
+function latestEdits(plan, steps) {
+  const out = new Map();
+  const add = (group, list) => (list || []).forEach(e => {
+    const old = out.get(key(e.file));
+    if (!old || String(e.at || "") >= String(old.e.at || "")) out.set(key(e.file), { group, e });
   });
-  Object.keys(state).forEach(f => tops.get(topOf(dirOf(f))).files.push(f));
+  steps.forEach((s, i) => add("g" + i, s.edits));
+  add("gx", plan && plan.edits);
+  return out;
+}
+const pm = (plus, minus) => `<span class="add">+${Number(plus) || 0}</span> <span class="del">−${Number(minus) || 0}</span>`;
 
-  const rank = g => Math.max(0, ...g.files.map(f => RANK[state[f]] || (touchedSet.has(f) ? 0.5 : 0)));
-  const cls = f => [state[f] || "", touchedSet.has(f) ? "touched" : "", fresh.has(f) ? "fresh" : ""].join(" ");
-  const tip = f => (stepsOf[f] ? "Bước " + stepsOf[f].join(", ") : state[f] === "impact" ? "Bị ảnh hưởng"
-                   : touchedSet.has(f) ? "Sửa ngoài kế hoạch" : "");
-  const all = [...tops.values()];
-  const hot = all.filter(g => g.files.length).sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name));
-  const idle = all.filter(g => !g.files.length).sort((a, b) => a.name.localeCompare(b.name));
+// Cây thật từ git ls-files (plan.tree: thư mục -> số file), cộng các file trong kế hoạch / đã sửa.
+function buildTree(plan, state) {
+  const mk = (name, path) => ({ name, path, total: 0, direct: 0, rank: 0, hot: false, dirs: new Map(), files: [] });
+  const root = mk("", "");
+  const walk = (parts, visit) => {
+    let n = root;
+    visit(n);
+    parts.forEach(p => {
+      if (!n.dirs.has(p)) n.dirs.set(p, mk(p, n.path ? n.path + "/" + p : p));
+      visit(n = n.dirs.get(p));
+    });
+    return n;
+  };
+  Object.entries((plan && plan.tree && plan.tree.dirs) || {}).forEach(([d, c]) => {
+    walk(d.split("/").filter(Boolean), n => { n.total += Number(c) || 0; }).direct += Number(c) || 0;
+  });
+  Object.keys(state).forEach(f => {
+    walk(f.split("/").slice(0, -1), n => { n.hot = true; n.rank = Math.max(n.rank, RANK[state[f]] || 0); }).files.push(f);
+  });
+  return root;
+}
 
-  document.getElementById("dirs").innerHTML = hot.map(g => {
-    const top = Object.keys(RANK).find(s => RANK[s] === rank(g)) || "";
-    const hotSubs = new Set(g.files.map(f => dirOf(f).split("/")[1]).filter(Boolean));
-    const subs = [...g.subs].sort((a, b) => hotSubs.has(b[0]) - hotSubs.has(a[0]) || a[0].localeCompare(b[0]));
-    return `<div class="dir ${top}" data-k="dir:${esc(g.name)}">
-      <div class="dh"><b>${esc(g.name || "(gốc)")}/</b><span class="cnt">${g.total} file</span></div>
-      <div class="files">${g.files.sort().map(f => `<span class="node ${cls(f)}" title="${esc(tip(f))}">${esc(f.slice(g.name ? g.name.length + 1 : 0))}</span>`).join("")}</div>
-      ${subs.length ? `<div class="subs">${subs.map(([s, n], i) => `<span class="sub ${hotSubs.has(s) ? "hot" : ""} ${!hotSubs.has(s) && i >= 6 ? "more" : ""}">${esc(s)}/ <i>${n}</i></span>`).join("")}</div>` : ""}
-    </div>`;
-  }).join("");
-  const el = document.getElementById("idle");
-  el.style.display = idle.length ? "" : "none";
-  el.innerHTML = idle.slice(0, IDLE_MAX).map(g => `<span class="sub">${esc(g.name || "(gốc)")}/ <i>${g.total}</i></span>`).join("")
-    + (idle.length > IDLE_MAX ? `<span class="sub">+${idle.length - IDLE_MAX} thư mục khác</span>` : "");
-  document.querySelectorAll(".dir").forEach(d => d.onclick = () => d.classList.toggle("all"));
-  const t = plan && plan.tree;
-  document.getElementById("treemeta").textContent = t ? `· ${t.total} file theo git` : "· chỉ các file trong kế hoạch (chưa có cây thư mục)";
+function renderTree(plan, state, stepsOf, touchedSet, fresh, latest) {
+  const fileHtml = f => {
+    const st = state[f], hit = latest.get(f), on = hit || touchedSet.has(f);
+    const tip = stepsOf[f] ? "Bước " + stepsOf[f].join(", ") : st === "impact" ? "Bị ảnh hưởng" : "Sửa ngoài kế hoạch";
+    const tag = hit ? "button" : "div";
+    return `<${tag} class="row file ${st} ${on ? "on" : ""} ${fresh.has(f) ? "fresh" : ""}" data-f="${esc(f)}" title="${esc(f + " · " + tip)}">
+      <span class="ic">${ICON[st] || "✎"}</span><span class="nm">${esc(f.split("/").pop())}</span>
+      <span class="rt">${hit ? (hit.e.new ? '<span class="tag">mới</span>' : "") + `<span>${pm(hit.e.plus, hit.e.minus)}</span>` : on ? "✎" : ""}
+        ${stepsOf[f] ? `<span>bước ${stepsOf[f].join(", ")}</span>` : ""}</span></${tag}>`;
+  };
+  const dirHtml = n => {
+    let name = n.name;
+    while (!n.files.length && !n.direct && n.dirs.size === 1) {  // src/main/java: gộp thành một dòng
+      n = [...n.dirs.values()][0];
+      name += "/" + n.name;
+    }
+    const st = Object.keys(RANK).find(s => RANK[s] === n.rank) || "";
+    const cls = `row dir ${n.hot ? "hot " + st : "idle"}`;
+    const inner = `<span class="ic"></span><span class="nm">${esc(name)}/</span><span class="rt">${n.total ? n.total + " file" : ""}</span>`;
+    if (!n.files.length && !n.dirs.size) return `<div class="${cls}">${inner}</div>`;
+    return `<details data-k="${esc("tree:" + selTitle + ":" + n.path)}" data-open="${n.hot ? 1 : 0}"><summary class="${cls}">${inner}</summary>
+      <div class="kids">${kidsHtml(n)}</div></details>`;
+  };
+  const kidsHtml = n => {
+    const dirs = [...n.dirs.values()].sort((a, b) => a.name.localeCompare(b.name));
+    const idle = dirs.filter(d => !d.hot), rest = idle.map(dirHtml).join("");
+    return dirs.filter(d => d.hot).map(dirHtml).join("") + n.files.sort().map(fileHtml).join("")
+      + (idle.length <= IDLE_MAX ? rest : `<details data-k="${esc("idle:" + selTitle + ":" + n.path)}" data-open="0">
+          <summary class="row dir idle"><span class="ic"></span><span class="nm">${idle.length} thư mục không đụng tới</span></summary>
+          <div class="kids">${rest}</div></details>`);
+  };
+  const el = document.getElementById("tree"), t = plan && plan.tree;
+  el.innerHTML = kidsHtml(buildTree(plan, state)) || '<div class="empty">Cây thư mục hiện ở đây khi có kế hoạch.</div>';
+  document.getElementById("treemeta").textContent = t ? `· ${t.total} file theo git` : plan ? "· chỉ gồm file trong kế hoạch" : "";
+  el.querySelectorAll("details").forEach(bindGroup);
+  el.querySelectorAll("button.file").forEach(b => { b.onclick = () => openEdit(latest.get(b.dataset.f)); });
+}
+
+// Cuộn tới một nhóm / một file trong "Chỗ đã sửa" và mở nó ra.
+function reveal(el) {
+  el.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+  el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash");
+}
+function openGroup(id) {
+  const g = document.getElementById(id);
+  if (g) { g.open = true; groupState[g.dataset.k] = true; saveGroups(); }
+  return g;
+}
+function openEdit({ group, e }) {
+  const g = openGroup(group);
+  const d = g && [...g.querySelectorAll("details.edit")].find(x => x.dataset.k === group + ":" + e.file);
+  if (d) { d.open = true; reveal(d); }
+}
+
+// Lọc cây theo bước đang chọn: file của bước sáng, còn lại mờ; thư mục chứa chúng tự mở.
+function stepFiles(s) {
+  return new Set([...(s.files || []), ...(s.edits || []).map(e => e.file)].map(key));
+}
+function applySel(steps) {
+  if (sel !== null && !steps[sel]) sel = null;
+  const tree = document.getElementById("tree"), files = sel === null ? new Set() : stepFiles(steps[sel]);
+  document.querySelectorAll("li.step").forEach((li, i) => {
+    li.classList.toggle("sel", i === sel);
+    li.querySelector(".stepbtn").setAttribute("aria-pressed", i === sel);
+  });
+  tree.classList.toggle("filter", files.size > 0);
+  tree.querySelectorAll(".hit").forEach(r => r.classList.remove("hit"));
+  tree.querySelectorAll(".file").forEach(r => {
+    if (!files.has(r.dataset.f)) return;
+    r.classList.add("hit");
+    for (let d = r.closest("details"); d; d = d.parentElement.closest("details")) {
+      d.open = true;
+      d.querySelector("summary").classList.add("hit");
+    }
+  });
+  document.getElementById("filterbar").hidden = sel === null;
+  document.getElementById("filtertext").textContent = sel === null ? ""
+    : files.size ? `Đang lọc: bước ${sel + 1} · ${files.size} file` : `Bước ${sel + 1} không ghi file nào`;
+  document.getElementById("unfilter").onclick = () => { sel = null; applySel(steps); };
 }
 
 function esc(s) {
   return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
-// File nào đang mở diff thì giữ mở sau khi trang tự làm mới.
+// Trạng thái mở/đóng người dùng đã chọn, giữ qua các lần tự làm mới. Chỉ lưu khi người dùng bấm
+// (sự kiện toggle cũng nổ khi trang tự mở, sẽ làm bước xong không tự thu gọn nữa).
 const openSet = new Set(JSON.parse(localStorage.getItem("planOpen") || "[]"));
-const groupState = JSON.parse(localStorage.getItem("planGroups") || "{}");
-const setGroups = open => document.querySelectorAll("details.group").forEach(d => { d.open = open; });
+const GROUPS = "planGroups:" + location.pathname;  // file:// dùng chung localStorage giữa các dự án
+const groupState = JSON.parse(localStorage.getItem(GROUPS) || "{}");
+function saveGroups() {
+  Object.keys(groupState).slice(0, -300).forEach(k => delete groupState[k]);
+  localStorage.setItem(GROUPS, JSON.stringify(groupState));
+}
+function bindGroup(d) {
+  const k = d.dataset.k;
+  d.open = k in groupState ? groupState[k] : d.dataset.open === "1";
+  d.querySelector("summary").addEventListener("click", () => { groupState[k] = !d.open; saveGroups(); });
+}
+const setGroups = open => {
+  document.querySelectorAll("details.group").forEach(d => { d.open = groupState[d.dataset.k] = open; });
+  saveGroups();
+};
 document.getElementById("openall").onclick = () => setGroups(true);
 document.getElementById("closeall").onclick = () => {
   setGroups(false);
@@ -391,7 +489,7 @@ function tokensShort(u) {
 
 function runHtml(run, first) {
   const st = run.status || "running";
-  const c = st === "running" ? "var(--doing)" : RUN_OK.has(st) ? "var(--done)" : "#ef4444";
+  const c = st === "running" ? "var(--doing)" : RUN_OK.has(st) ? "var(--done)" : "var(--fail)";
   const label = RUN_LABEL[st] || st;
   const time = st === "running" ? `đã chạy ${ago(run.started)}` : run.elapsed_sec != null ? `${run.elapsed_sec}s` : "";
   // Nhóm sự kiện theo vòng (nhóm vai) hoặc thành một hàng "Các việc" (song song).
@@ -439,26 +537,33 @@ function render(plan) {
   const fresh = new Set(((plan && plan.activity) || []).slice(0, 3).map(a => key(a.file)));
   touched.forEach(k => { if (!state[k]) state[k] = ""; });
 
-  renderDirs(plan, state, stepsOf, touchedSet, fresh);
+  const title = String((plan && plan.title) || "");
+  if (title !== selTitle) { sel = null; selTitle = title; }  // kế hoạch khác: bỏ lọc cũ
+  const latest = latestEdits(plan, steps);
+  latest.forEach((_, k) => { if (!(k in state)) state[k] = ""; });
+  renderTree(plan, state, stepsOf, touchedSet, fresh, latest);
 
   const done = steps.filter(s => s.status === "done").length;
-  document.getElementById("bar").style.width = steps.length ? (100 * done / steps.length) + "%" : "0";
-  const meta = [`${done}/${steps.length} bước xong`];
-  if (plan && plan.updated) meta.push("cập nhật " + plan.updated);
-  document.getElementById("meta").textContent = meta.join(" · ");
+  document.getElementById("bar").innerHTML = steps.map(s => `<i class="${RANK[s.status] > 1 ? s.status : "todo"}"></i>`).join("");
+  const sum = k => [...latest.values()].reduce((n, x) => n + (Number(x.e[k]) || 0), 0);
+  const meta = steps.length ? [`${done}/${steps.length} bước xong`] : [];
+  if (latest.size) meta.push(`${latest.size} file đã sửa (${pm(sum("plus"), sum("minus"))})`);
+  if (plan && plan.updated) meta.push("cập nhật " + esc(plan.updated));
+  document.getElementById("meta").innerHTML = meta.join(" · ");
 
   document.getElementById("steps").innerHTML = steps.length ? steps.map((s, i) => {
-    const st = RANK[s.status] > 1 ? s.status : "todo";
-    const files = (s.files || []).map(key);
-    return `<li class="step ${st}" data-files="${esc(files.join(" "))}">
+    const st = RANK[s.status] > 1 ? s.status : "todo", edits = s.edits || [];
+    const add = k => edits.reduce((n, e) => n + (Number(e[k]) || 0), 0);
+    return `<li class="step ${st}">
       <div class="dot">${st === "done" ? "✓" : i + 1}</div>
-      <div class="box"><div class="st">${LABEL[st]}</div>
-      <div class="text">${esc(s.text || "")}</div>
-      ${files.length ? `<div class="chips">${(s.files || []).map(f => `<span class="chip${touchedSet.has(key(f)) ? " touched" : ""}">${esc(f)}</span>`).join("")}</div>` : ""}
+      <div class="box"><button class="stepbtn">${esc(s.text || "")}</button>
+      <div class="st"><b>${LABEL[st]}</b>${(s.files || []).length ? ` · ${s.files.length} file dự kiến` : ""}</div>
       ${s.note ? `<div class="note">${esc(s.note)}</div>` : ""}
-      ${(s.edits || []).length ? `<div class="edited">✎ ${s.edits.length} file đã sửa ↓</div>` : ""}</div></li>`;
+      ${(s.files || []).length ? `<div class="chips">${s.files.map(f => `<span class="chip${touchedSet.has(key(f)) ? " touched" : ""}">${esc(f)}</span>`).join("")}</div>` : ""}
+      ${edits.length ? `<button class="btn go">Xem ${edits.length} file đã sửa ${pm(add("plus"), add("minus"))}</button>` : ""}</div></li>`;
   }).join("") : plan ? `<li class="empty">Chưa có bước nào: Codex đã chạy nhưng Claude chưa ghi kế hoạch. Xem các file đã sửa bên dưới.</li>`
-    : `<li class="empty">Chưa có <code>.codex-bridge/plan.js</code>. Hãy nhờ Claude tạo, hoặc chọn file ở góc trên.</li>`;
+    : `<li class="empty">Chưa có việc nào đang theo dõi. Claude ghi kế hoạch vào <code>.codex-bridge/plan.js</code> thì trang tự hiện.
+       Việc cũ được cất thành <code>.codex-bridge/&lt;ngày giờ&gt;-plan.js</code>, mở lại bằng nút “Mở kế hoạch khác…”.</li>`;
 
   // Chỗ đã sửa: mỗi bước có edits thành một nhóm, mục đích = tên bước + ghi chú.
   // Bước đã xong thì nhóm mặc định đóng (chỉ hiện tổng), bước khác mở; người dùng bấm thì nhớ lựa chọn.
@@ -479,34 +584,32 @@ function render(plan) {
       ${g.why ? `<div class="why">Mục đích: ${esc(g.why)}</div>` : ""}
       ${g.edits.map(e => editRow(g.id, e)).join("")}</details>`;
   }).join("");
-  document.querySelectorAll("details.group").forEach(d => {
-    const k = d.dataset.k;
-    d.open = k in groupState ? groupState[k] : d.dataset.open === "1";
-    d.ontoggle = () => { groupState[k] = d.open; localStorage.setItem("planGroups", JSON.stringify(groupState)); };
-  });
+  document.querySelectorAll("details.group").forEach(bindGroup);
   document.querySelectorAll("details.edit").forEach(d => {
     d.open = openSet.has(d.dataset.k);
     d.ontoggle = () => { d.open ? openSet.add(d.dataset.k) : openSet.delete(d.dataset.k);
                          localStorage.setItem("planOpen", JSON.stringify([...openSet])); };
   });
-  document.querySelectorAll("li.step").forEach((li, i) => li.onclick = () => {
-    const g = document.getElementById("g" + i);
-    if (!g) return;
-    g.open = true;
-    g.scrollIntoView({ behavior: "smooth", block: "start" });
-    g.classList.remove("flash"); void g.offsetWidth; g.classList.add("flash");
+  // Bấm bước: lọc cây. Nút "Xem … file đã sửa": nhảy tới diff của bước. Rê chuột: viền file của bước.
+  document.querySelectorAll("li.step").forEach((li, i) => {
+    li.onclick = ev => {
+      if (ev.target.closest(".go")) { const g = openGroup("g" + i); if (g) reveal(g); return; }
+      sel = sel === i ? null : i;
+      applySel(steps);
+    };
+    const files = stepFiles(steps[i]);
+    const hover = on => document.querySelectorAll("#tree .file").forEach(r => r.classList.toggle("hl", on && files.has(r.dataset.f)));
+    li.onmouseenter = () => hover(true);
+    li.onmouseleave = () => hover(false);
   });
+  applySel(steps);
 
   // Tiến độ: lần chạy mới nhất (và mọi lần đang chạy) mở sẵn; chi tiết sự kiện mở bằng cách bấm chip.
   const runs = ((plan && plan.runs) || []).filter(r => r && typeof r === "object");
   renderNow(plan, steps, runs);
   document.getElementById("runcard").style.display = runs.length ? "" : "none";
   document.getElementById("runs").innerHTML = runs.map((r, i) => runHtml(r, i === 0)).join("");
-  document.querySelectorAll("details.run").forEach(d => {
-    const k = d.dataset.k;
-    d.open = k in groupState ? groupState[k] : d.dataset.open === "1";
-    d.ontoggle = () => { groupState[k] = d.open; localStorage.setItem("planGroups", JSON.stringify(groupState)); };
-  });
+  document.querySelectorAll("details.run").forEach(bindGroup);
   document.querySelectorAll("details.task").forEach(d => {
     d.open = openSet.has(d.dataset.k);
     d.ontoggle = () => { d.open ? openSet.add(d.dataset.k) : openSet.delete(d.dataset.k);
@@ -532,15 +635,6 @@ function render(plan) {
   document.getElementById("log").innerHTML = activity.map(a =>
     `<li><span class="t">${esc(String(a.at || "").slice(11))}</span><span class="t">${esc(a.tool || "")}</span>` +
     `<span class="f">${esc(a.file || "")}</span></li>`).join("");
-
-  // Rê chuột vào một bước: viền đậm các module của bước đó.
-  document.querySelectorAll("li.step").forEach(li => {
-    const ks = li.dataset.files.split(" ").filter(Boolean);
-    const set = on => ks.forEach(k => document.querySelectorAll(`.node[data-k="${CSS.escape(k)}"]`)
-      .forEach(n => n.classList.toggle("hl", on)));
-    li.onmouseenter = () => set(true);
-    li.onmouseleave = () => set(false);
-  });
 }
 
 // Chọn file tay: nhận cả plan.json lẫn plan.js dạng "window.PLAN = {...}".
