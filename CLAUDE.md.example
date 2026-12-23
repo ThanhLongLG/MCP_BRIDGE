@@ -13,7 +13,7 @@ Với việc sửa/viết code từ 2 file trở lên, Claude đóng vai **ngư�
 3. Gọi `codex_run_plan` cho từng plan, theo thứ tự.
 4. Gọi `codex_review_changes` và đối chiếu diff với plan.
 5. Sai hoặc Codex có câu hỏi → `codex_followup` (tối đa 2 lần), sau đó hỏi người dùng.
-   Việc có lệnh kiểm tra rõ ràng (test, build) và muốn tự lặp tới khi đạt: dùng `codex_run_team` với `verify_cmd`, rồi vẫn tự xem `rounds` và diff trước khi báo.
+   Việc có lệnh kiểm tra rõ ràng (test, build) và muốn tự lặp tới khi đạt: dùng `codex_run_team` với `verify_cmd`, rồi vẫn tự xem `rounds` và diff trước khi báo. `review.minor_issues` > 0: đọc các lỗi `[minor]` trong báo cáo review, chỉ nhờ Codex sửa cái đáng sửa, còn lại nói ngắn cho người dùng biết.
    Vòng sau làm hỏng vòng trước: gọi `codex_restore_checkpoint` (mặc định chỉ xem trước), HỎI người dùng rồi mới gọi lại với `apply=true`; báo lại mốc `undo`.
    Biết trước việc chỉ nằm trong vài thư mục thì truyền `allowed_paths`; kết quả có `outside_files` thì xem lại các file đó trước khi đi tiếp.
    Việc cần nhìn (giao diện, hình vẽ, video): gửi ảnh mẫu hoặc ảnh chụp chỗ sai qua `images` của `codex_run_plan` / `codex_followup`; với `codex_run_team`, nếu `verify_cmd` tạo ra ảnh thì truyền `preview_images` để Codex tự xem và sửa hình, rồi vẫn tự xem ảnh cuối trước khi báo. Không dùng cho code thường.

@@ -135,8 +135,8 @@ implementer làm theo plan ─► tester viết test ─► server chạy verify
 ```
 
 - **implementer** (được sửa file): làm theo plan.
-- **tester** (được sửa file): chỉ được viết file test, theo cách đặt tên của dự án (`test_*.py`, `*.test.ts`, `FooTest.java`, `FooTests.cs`, thư mục `tests/` hay `*.Tests/`...), tối đa 10 test. Đụng vào file nguồn là dừng với `tester_touched_source`.
-- **reviewer** (chỉ đọc): đọc diff, kết thúc bằng `VERDICT: APPROVE` hoặc `VERDICT: CHANGES_REQUESTED`. **Chỉ chạy khi kiểm tra đã đạt**: test còn fail thì implementer sửa theo lỗi test luôn, không tốn lượt review. Diff gửi reviewer gồm cả nội dung file mới; dài quá 20.000 ký tự thì các file không đủ chỗ được liệt kê để reviewer tự mở, và trả về ở `review.diff_omitted` để Claude xem lại. File bạn đang sửa dở từ trước khi giao việc được báo riêng, để reviewer không bắt Codex bỏ chúng đi. Chỉ kết luận đúng `APPROVE` mới tính là duyệt. Reviewer Codex trả JSON theo schema cố định (`--output-schema`), bridge đổi lại thành dạng trên; Codex bản cũ không hỗ trợ và reviewer Gemini thì vẫn trả văn bản.
+- **tester** (được sửa file): chỉ được viết file test, theo cách đặt tên của dự án (`test_*.py`, `*.test.ts`, `FooTest.java`, `FooTests.cs`, thư mục `tests/` hay `*.Tests/`...), tối đa 10 test. Tester làm theo mục tiêu và plan, **không được xem báo cáo của implementer**, để test kiểm tra yêu cầu chứ không chép lại những gì code đang làm. Đụng vào file nguồn là dừng với `tester_touched_source`.
+- **reviewer** (chỉ đọc): đọc diff, kết thúc bằng `VERDICT: APPROVE` hoặc `VERDICT: CHANGES_REQUESTED`. **Chỉ chạy khi kiểm tra đã đạt**: test còn fail thì implementer sửa theo lỗi test luôn, không tốn lượt review. Diff gửi reviewer gồm cả nội dung file mới; dài quá 20.000 ký tự thì các file không đủ chỗ được liệt kê để reviewer tự mở, và trả về ở `review.diff_omitted` để Claude xem lại. File bạn đang sửa dở từ trước khi giao việc được báo riêng, để reviewer không bắt Codex bỏ chúng đi. Mỗi lỗi có mức `[blocking]` (sai chức năng, thiếu yêu cầu, lỗ hổng bảo mật...) hoặc `[minor]` (góp ý nhỏ): **chỉ lỗi `blocking` mới bắt làm thêm vòng**, số lỗi nhỏ có ở `review.minor_issues` để Claude tự quyết. Chỉ kết luận đúng `APPROVE` mới tính là duyệt. Reviewer Codex trả JSON theo schema cố định (`--output-schema`), bridge đổi lại thành dạng trên; Codex bản cũ không hỗ trợ và reviewer Gemini thì vẫn trả văn bản.
 - **`verify_cmd`** là một lệnh bất kỳ, exit code 0 là đạt: `pytest -q`, `npm test`, `python scripts/check.py`... Server tự chạy (không qua shell, không tốn lượt Codex) và trả 60 dòng cuối; log đầy đủ ở `.codex-bridge/*-verify-*.log`. Không dùng được `&&`, `|`: cần nhiều bước thì viết một script.
 - **`quick_verify_cmd`** (tuỳ chọn): lệnh nhanh dùng mỗi vòng (ví dụ chỉ test liên quan); đạt rồi mới chạy `verify_cmd` đầy đủ một lần ở cuối.
 
@@ -252,6 +252,7 @@ Mọi thứ tool trả về đều đi vào ngữ cảnh của Claude, nên brid
 - **Diff** quá 12.000 ký tự thì chỉ trả `diff_stat` (file nào đổi bao nhiêu dòng); Claude xem tiếp từng file bằng `paths`.
 - **Danh sách file** dài quá 100 thì bị cắt, kèm tổng số ở `<tên>_total` (ví dụ `changed_files_total`). Git lỗi hoặc quá giờ thì có `git_error`, không bị hiểu nhầm là "không có thay đổi".
 - **`codex_run_team`**: chỉ bước cuối và lần review cuối có `report` đầy đủ; các bước khác chỉ có `brief` (mục câu hỏi/lỗi của báo cáo). **`codex_run_parallel`**: mỗi việc trả `brief`.
+- **Số token Codex đã dùng** (khi Codex CLI có báo): `usage` của cả lần chạy và từng bước ở `codex_run_team`, của từng việc và tổng ở `codex_run_parallel`; `codex_run_plan` / `codex_followup` trả `session_usage`, là số **cộng dồn của cả phiên**. `cached_input_tokens` là phần nằm trong `input_tokens` được dùng lại từ cache. Trang plan view cũng hiện số này. Lượt Gemini không có số.
 - **Bản đầy đủ** luôn nằm trong `<dự án>/.codex-bridge/` (đường dẫn ở `report_log`, `plan_log`, `log`). Xem lại bằng `codex_history`. Log cũ được nén theo tháng vào `archive-YYYYMM.zip`.
 - **Diff và tiến độ chi tiết** không trả về cho Claude mà ghi ra trang [plan view](#xem-tiến-độ-bằng-hình-plan-view); tool chỉ thêm đường dẫn `plan_view`.
 
@@ -373,6 +374,10 @@ Tất cả đều tuỳ chọn. Đặt bằng `-e TÊN=giá_trị` khi `claude m
   - Mọi lệnh git của bridge (kể cả commit lên nhánh `codex/*`, `git diff`, tạo worktree) **không chạy git hook** (husky/pre-commit...), vì Codex sửa được hook nằm trong repo.
   - `.codex-bridge/` là symlink/junction thì bridge từ chối ghi log; file log là symlink thì bị bỏ qua.
   - Output của tiến trình con giữ tối đa 16 MB mỗi luồng; `timeout_sec`, `max_chars`, `limit`, `max_parallel` bị kẹp trong khoảng hợp lý.
+- **Khoá bí mật được che thành `[REDACTED]`** trước khi ghi log, ghi trang plan view và trả báo cáo / output kiểm tra / lỗi về cho Claude: key OpenAI, Anthropic, GitHub, Google, AWS, Slack, JWT, private key, mật khẩu trong URL, và giá trị của các tên như `API_KEY`, `SECRET`, `TOKEN`, `PASSWORD`. Cần biết:
+  - Chỉ nhận ra các dạng phổ biến, nên vẫn phải để khoá trong `.env` (đã gitignore), không để trong code hay plan.
+  - **Không che** plan gửi cho Codex, và diff của `codex_review_changes` / `codex_review_branch` / reviewer: người review phải thấy đúng code để phát hiện khoá bị lộ.
+  - Log ghi bởi bản cũ không được sửa lại trên đĩa.
 - **Đặt `CODEX_ALLOWED_ROOTS`**: để trống thì bridge nhận mọi thư mục.
 - **Giới hạn chỗ được sửa bằng `allowed_paths`**: ví dụ `["src/pay", "README.md"]` (theo `working_dir`, không dùng `*`). Codex được dặn trước, rồi bridge so file trước và sau: sửa ra ngoài thì trả `outside_files`, còn `codex_run_team` và từng việc của `codex_run_parallel` dừng với status `outside_allowed_paths`. Bridge **không tự hoàn tác** và không thấy file bị gitignore. Cần git.
 
@@ -406,6 +411,7 @@ codex_bridge/
   config.py               biến môi trường (CODEX_*, AGY_*), PLAN_HEADER, các giới hạn
   process.py              chạy tiến trình con: stdin, timeout, dừng cả cây tiến trình, giới hạn output
   workspace.py            kiểm tra thư mục; ghi/đọc/nén log trong .codex-bridge/; clip, brief
+  redact.py               che khoá bí mật trước khi ghi log / plan view / trả về
   git.py                  git status / diff (chỉ đọc), dấu vân tay thay đổi
   codex.py                gọi `codex exec`, đọc JSONL   ← phần duy nhất phụ thuộc Codex CLI
   agy.py                  gọi Antigravity CLI (Gemini): reviewer chỉ đọc, implementer sửa file
