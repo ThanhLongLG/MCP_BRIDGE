@@ -5,6 +5,7 @@ Claude Code gửi JSON qua stdin sau mỗi lần Edit/Write. Script:
 - lấy diff thật bằng git (so với HEAD; file chưa track thì cả file là dòng mới) và gắn vào
   bước đang ``doing`` (``steps[i].edits``), không có bước nào đang làm thì vào ``edits`` chung.
 docs/plan-view.html đọc file này để tô sáng và cho bấm mở diff. Chưa có plan.js thì không làm gì.
+Khi chính plan.js vừa được viết: thêm cây thư mục (``tree``) và chép bản mới nhất của trang vào cạnh nó.
 Không bao giờ làm hỏng phiên làm việc: mọi lỗi đều bị nuốt, luôn thoát 0.
 """
 
@@ -30,6 +31,7 @@ ACTIVITY_MAX = 30
 DIFF_MAX = 8000  # ký tự diff giữ lại cho mỗi file, để plan.js không phình to
 SIZE_MAX = 1_000_000  # ký tự cả plan.js
 GIT_TIMEOUT = 5
+TEMPLATE = Path(__file__).resolve().parent.parent / "docs" / "plan-view.html"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 
@@ -202,12 +204,41 @@ def _attach(plan: dict, entry: dict, head_ts: float | None = None) -> None:
     holder["edits"] = edits + [entry]
 
 
+def copy_page(log_dir: Path) -> None:
+    """Như codex_bridge.viz._copy_page: trang cạnh plan.js luôn là bản mới nhất."""
+    page = log_dir / TEMPLATE.name
+    if not TEMPLATE.is_file() or log_dir.is_symlink() or page.is_symlink():
+        return
+    data = TEMPLATE.read_bytes()
+    if not page.is_file() or page.read_bytes() != data:
+        tmp = page.with_suffix(".html.tmp")
+        tmp.write_bytes(data)
+        os.replace(tmp, page)
+
+
+def plan_written(root: Path, plan_path: Path) -> bool:
+    """Claude vừa viết plan.js: bản mới chưa có cây thư mục, thêm ngay để trang không trống khung thư mục
+    (trước đây phải đợi lần sửa code đầu tiên; sửa bằng shell thì không bao giờ có)."""
+    copy_page(plan_path.parent)
+    if "tree" in load(plan_path):
+        return False
+    tree = project_tree(root)
+    if not tree:
+        return False
+    plan = load(plan_path)
+    plan["tree"] = tree
+    save(plan_path, plan)
+    return True
+
+
 def record(event: dict, root: Path, now: str) -> bool:
     plan_path = root / ".codex-bridge" / "plan.js"
     if not plan_path.is_file() or plan_path.is_symlink():
         return False
     tool_input = event.get("tool_input") or {}
     target = tool_input.get("file_path") or tool_input.get("notebook_path")
+    if target and Path(str(target)).resolve() == plan_path.resolve():
+        return plan_written(root, plan_path)
     rel = relative(str(target), root) if target else None
     if not rel:
         return False

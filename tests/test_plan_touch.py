@@ -248,3 +248,21 @@ def test_hook_writes_project_tree_once(tmp_path):
     (tmp_path / "a.py").write_text("changed\n", encoding="utf-8")
     plan_touch.record(_event(tmp_path / "a.py"), tmp_path, "t")
     assert plan_touch.load(p)["tree"]["dirs"].get("") >= 1
+
+
+def test_writing_the_plan_adds_tree_and_page(tmp_path):
+    # Kế hoạch vừa viết chưa có cây: trang phải vẽ được thư mục ngay, không đợi lần sửa code đầu tiên.
+    _repo(tmp_path)
+    p = _doing_plan(tmp_path)
+    page = p.with_name("plan-view.html")
+    page.write_text("bản cũ", encoding="utf-8")
+    assert plan_touch.record(_event(p, "Write"), tmp_path, "t")
+
+    plan = plan_touch.load(p)
+    assert plan["tree"] == {"dirs": {"": 1}, "total": 1}
+    assert "touched" not in plan and "edits" not in plan["steps"][1]
+    assert page.read_bytes() == plan_touch.TEMPLATE.read_bytes()
+    # Đã có cây thì không ghi lại file (Claude còn sửa `status` trên đó).
+    before = p.read_bytes()
+    assert not plan_touch.record(_event(p), tmp_path, "t")
+    assert p.read_bytes() == before
