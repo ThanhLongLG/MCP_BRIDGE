@@ -264,7 +264,7 @@ Một trang HTML trên máy cho bạn tự xem Claude định sửa gì, Claude 
 
 ### Mở trang
 
-- Dự án bất kỳ, sau lần đầu Codex chạy qua bridge: `<dự án>/.codex-bridge/plan-view.html` (đường dẫn có trong `plan_view` của kết quả tool).
+- Dự án bất kỳ, sau lần đầu Codex chạy qua bridge (hoặc sau khi Claude viết kế hoạch, nếu đã bật hook): `<dự án>/.codex-bridge/plan-view.html` (đường dẫn có trong `plan_view` của kết quả tool).
 - Trong repo này: `docs/plan-view.html`.
 
 Trang tự làm mới mỗi 5 giây (tắt bằng ô **Tự làm mới**). Mở trực tiếp bằng trình duyệt, không cần server.
@@ -274,10 +274,10 @@ Trang tự làm mới mỗi 5 giây (tắt bằng ô **Tự làm mới**). Mở 
 | Mục | Nội dung |
 |---|---|
 | **Đang làm** | Việc đang giao: tên việc, vai nào đang chạy và chạy bao lâu, 5 thao tác mới nhất của Codex (lệnh đang chạy, file vừa sửa, lời nhắn; cập nhật mỗi vài giây) và plan đã giao. Không có việc nào chạy thì hiện lần giao gần nhất. agy không báo từng thao tác |
-| **Các bước** | Kế hoạch Claude viết: mỗi bước một thẻ (chưa làm / đang làm / xong), có thanh tiến độ. Bấm thẻ để nhảy tới chỗ sửa của bước đó |
+| **Các bước** | Kế hoạch Claude viết: danh sách dọc (chưa làm / đang làm / xong), thanh tiến độ ở đầu trang chia theo bước. Bấm một bước để lọc cây thư mục theo file của bước đó (bấm lại để bỏ lọc); nút **Xem … file đã sửa** nhảy tới diff của bước |
 | **Tiến độ Codex** | Mọi tool giao việc cho Codex đều hiện ở đây ngay khi bắt đầu (trang có sẵn từ giây đầu). `codex_run_plan` / `codex_followup`: một chip Codex (đang chạy → xong / thất bại), bấm xem báo cáo. Tool lỗi giữa chừng thì lần chạy hiện "lỗi" kèm thông báo. Với `codex_run_team`: mỗi vòng một hàng `implementer → test → reviewer`, chip vàng là đang chạy, xanh đạt, đỏ không đạt; bấm chip xem báo cáo, output test, nhận xét và `VERDICT` của reviewer. Với `codex_run_parallel`: mỗi việc một chip (đang chờ / đang chạy / xong) |
 | **Chỗ đã sửa** | Xếp theo bước, tên bước là mục đích. Mỗi file một dòng `+thêm −bớt`, nhãn `Claude` hoặc `Codex · <vai/việc>` (kèm "Codex ghi: …" lấy từ báo cáo); bấm để mở diff so với HEAD. Bước đã xong tự thu gọn |
-| **Thư mục bị đụng tới** | Vẽ theo cây thư mục thật của dự án (lấy từ `git ls-files`, mọi ngôn ngữ): mỗi thư mục cấp 1 có file trong kế hoạch hoặc đã sửa là một ô, viền theo trạng thái (sẽ sửa / đang sửa / xong), bên trong là các file đó và các thư mục con kèm số file; bấm ô để xem hết thư mục con. Thư mục không bị đụng hiện thành hàng nhỏ bên dưới. Chỉ lưu tên thư mục và số file, không lưu tên file |
+| **Cây thư mục** | Nằm cạnh các bước, vẽ theo cây thật của dự án (lấy từ `git ls-files`, mọi ngôn ngữ). Thư mục có file trong kế hoạch hoặc đã sửa thì mở sẵn, tô màu theo trạng thái (sẽ sửa / đang sửa / xong / bị ảnh hưởng); mỗi file ghi thuộc bước nào và `+thêm −bớt` nếu đã sửa thật, bấm vào để mở diff. Thư mục không đụng tới hiện mờ, nhiều quá thì gom một dòng. Chỉ lưu tên thư mục và số file, không lưu tên các file khác |
 | **Vừa sửa** | 30 lần sửa gần nhất |
 
 ### Ai ghi dữ liệu
@@ -286,7 +286,7 @@ Tất cả nằm trong `<dự án>/.codex-bridge/plan.js` (thư mục đã tự 
 
 - **Kế hoạch**: Claude viết trước mỗi việc nhiều bước, đổi trạng thái bước khi bắt đầu/xong (xem `CLAUDE.md.example` để Claude làm theo).
 - **Chỗ Codex sửa và tiến độ**: server tự ghi. Chỉ tính file đổi trong chính lần chạy đó (so hash trước/sau), nên chỗ Claude sửa trước không bị nhận nhầm.
-- **Chỗ Claude sửa**: hook `scripts/plan_touch.py` (bật ở dưới). Chỉ ghi khi đã có `plan.js`.
+- **Chỗ Claude sửa**: hook `scripts/plan_touch.py` (bật ở dưới). Chỉ ghi khi đã có `plan.js`. Khi Claude vừa viết `plan.js` bằng Edit/Write, hook thêm luôn cây thư mục và chép bản mới nhất của trang vào `.codex-bridge/`.
 
 ### Bật hook cho chỗ Claude sửa (tuỳ chọn)
 
@@ -312,7 +312,7 @@ Hook không bao giờ làm gián đoạn Claude (lỗi bị bỏ qua). File bị
 ### Giữ trang gọn
 
 - Diff mỗi file tối đa 8.000 ký tự; `plan.js` quá 1 MB thì bỏ diff của lần sửa cũ nhất (giữ tên file, số dòng).
-- Kế hoạch không còn bước đang làm và cũ hơn commit mới nhất được chuyển sang `<ngày giờ>-plan.js` (mở lại bằng nút "Mở file khác", nén theo tháng cùng log).
+- Kế hoạch không còn bước đang làm và cũ hơn commit mới nhất được chuyển sang `<ngày giờ>-plan.js` (mở lại bằng nút "Mở kế hoạch khác…", nén theo tháng cùng log).
 - Giữ 10 lần chạy Codex gần nhất.
 
 ### Giới hạn hiện tại
