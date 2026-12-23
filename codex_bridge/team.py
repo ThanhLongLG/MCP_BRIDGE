@@ -29,6 +29,7 @@ from .roles import (
     AGY_ROLES,
     RoleSetting,
     is_test_path,
+    minor_issues,
     pick_engine,
     pick_settings,
     render_review,
@@ -302,8 +303,7 @@ async def run_team(
                 pass
 
         # 1. Implementer làm theo plan.
-        impl = await call(IMPLEMENTER, IMPLEMENTER.header + task)
-        if impl is None:
+        if await call(IMPLEMENTER, IMPLEMENTER.header + task) is None:
             return await finish()
 
         # 2. Tester chỉ viết test; sửa file nguồn là dừng ngay.
@@ -312,10 +312,8 @@ async def run_team(
             changed = ", ".join(list(before)[:FILES_MAX]) or "(unknown)"
             if len(before) > FILES_MAX:
                 changed += f", ... and {len(before) - FILES_MAX} more"
-            prompt = (
-                f"{TESTER.header}\n{task}\n## Files changed by the implementer\n{changed}\n\n"
-                f"## Implementer report\n{impl['codex_report']}\n"
-            )
+            # Không gửi báo cáo của implementer: tester phải suy ra kết quả đúng từ plan, không theo cách code đã viết.
+            prompt = f"{TESTER.header}\n{task}\n## Files changed by the implementer\n{changed}\n"
             if await call(TESTER, prompt) is None:
                 return await finish()
             if git:
@@ -384,6 +382,8 @@ async def run_team(
                            res["codex_report"], verdict=verdict)
                 # Báo cáo reviewer đã có trong `steps`; ở đây chỉ ghi kết luận để khỏi trả về hai lần.
                 rnd["review"] = {"approved": rv["approved"], "step": len(out["steps"]) - 1}
+                if minor := minor_issues(rv["report"]):
+                    rnd["review"]["minor_issues"] = minor
                 if omitted:  # reviewer phải tự mở các file này: Claude nên tự xem lại chúng
                     rnd["review"].update(diff_omitted=omitted[:REVIEW_LIST_MAX], diff_omitted_count=len(omitted))
 
@@ -418,6 +418,8 @@ async def run_team(
                 feedback += f"\n## Verification failed: `{v['cmd']}` (exit {v['exit_code']})\n```\n{v['output_tail']}\n```\n"
             if rv and rv["approved"] is not True:
                 feedback += f"\n## Reviewer\n{rv['report']}\n"
+                if minor_issues(rv["report"]):
+                    feedback += "([minor] issues are optional: fix one only if the change is tiny and clearly safe.)\n"
                 if rv["approved"] is None:
                     feedback += "(The reviewer gave no VERDICT line; address the issues it lists.)\n"
             if await call(IMPLEMENTER, feedback, resume=resume) is None:

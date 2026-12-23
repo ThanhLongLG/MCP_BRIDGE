@@ -72,6 +72,8 @@ Rules:
 - Only create or edit test files, placed and named the way this project already does it (for example test_*.py,
   *_test.go, *.test.ts, *_spec.rb, FooTest.java, FooTests.cs, or files under a tests/ or *.Tests/ folder).
   Never edit source files. If the source looks wrong, say so in your report instead of fixing it.
+- Take the expected results from the goal and plan, never from what the current code happens to do. If a correct test
+  fails because the source is wrong, keep the test and list it under "Concerns": the implementer will fix the source.
 - Add at most {TEAM_MAX_NEW_TESTS} new test cases, only for behaviour in the plan. Do not delete or weaken existing tests.
 - Keep tests fast: no network, no sleeping, no large fixtures.
 - You may run the new tests once to check they are valid. Do not run long suites; the planner runs the verification command.
@@ -88,6 +90,10 @@ When finished, reply briefly (one line per bullet, no code):
 _REVIEW_TASK = """You are the REVIEWER. Do not modify any file. Review the current changes against the goal and plan below.
 Look for: requirements in the plan that are missing, bugs, edge cases, changes outside the plan's scope,
 and tests that were weakened or deleted. Ignore style nitpicks.
+Give every issue a severity:
+- blocking: a plan requirement that is missing or wrong, a bug someone can really hit, data loss, a security hole,
+  a change outside the plan's scope, or a weakened or deleted test. If a real bug could be either, choose blocking.
+- minor: anything else worth telling the planner. It does not hold up the work, so never use it for a real bug.
 
 """
 
@@ -102,8 +108,9 @@ REVIEW_SCHEMA = {
             "items": {
                 "type": "object",
                 "additionalProperties": False,
-                "required": ["file", "line", "problem", "fix"],
+                "required": ["severity", "file", "line", "problem", "fix"],
                 "properties": {
+                    "severity": {"type": "string", "enum": ["blocking", "minor"]},
                     "file": {"type": "string"},
                     "line": {"type": ["integer", "null"]},
                     "problem": {"type": "string"},
@@ -121,18 +128,19 @@ REVIEWER = Role(
     _REVIEW_TASK
     + """Reply in exactly this format, at most 8 issues, one line each, no code blocks:
 ## Issues
-- <file:line> <problem> -> <what to change>   (write "none" if there are no issues)
+- [blocking] <file:line> <problem> -> <what to change>
+- [minor] <file:line> <problem> -> <what to change>   (write "none" if there are no issues)
 VERDICT: APPROVE
 or
 VERDICT: CHANGES_REQUESTED
-The VERDICT line must be the last line.
+Use CHANGES_REQUESTED only when there is at least one [blocking] issue. The VERDICT line must be the last line.
 """,
     schema=REVIEW_SCHEMA,
     schema_header=_REVIEW_TASK
     + """Your final answer is JSON with these fields:
 - issues: at most 8, most serious first, empty when there are none. `problem` and `fix` are one short sentence each,
   no code blocks. `line` is null when the issue is not about one line.
-- verdict: APPROVE only when nothing has to change, otherwise CHANGES_REQUESTED.
+- verdict: CHANGES_REQUESTED when there is at least one blocking issue, otherwise APPROVE.
 """,
 )
 
@@ -142,20 +150,33 @@ ROLES = {r.name: r for r in (IMPLEMENTER, TESTER, REVIEWER)}
 def render_review(report: str) -> str:
     """JSON theo REVIEW_SCHEMA -> cùng dạng văn bản như reviewer agy (`## Issues` ... `VERDICT:`), để log, trang
     plan-view và lời nhắn cho implementer dùng chung một dạng. Không phải JSON đúng schema thì trả nguyên văn.
+
+    Có liệt kê lỗi thì kết luận theo mức lỗi, không theo `verdict`: chỉ toàn lỗi minor là duyệt (không tốn thêm một
+    vòng sửa + review), có lỗi blocking là chưa duyệt.
     """
     try:
         data = json.loads(report)
         verdict, issues = data["verdict"], data["issues"]
         if verdict not in REVIEW_SCHEMA["properties"]["verdict"]["enum"]:
             return report
-        lines = []
+        lines, levels = [], set()
         for i in issues:
+            if i["severity"] not in ("blocking", "minor"):
+                return report
+            levels.add(i["severity"])
             where = f"{i['file']}:{i['line']}" if i["line"] is not None else i["file"]
             # Gộp thành một dòng: nội dung lỗi không thể tạo ra một dòng VERDICT giả.
-            lines.append("- " + " ".join(f"{where} {i['problem']} -> {i['fix']}".split()))
+            lines.append("- " + " ".join(f"[{i['severity']}] {where} {i['problem']} -> {i['fix']}".split()))
     except (ValueError, TypeError, KeyError):
         return report
+    if levels:
+        verdict = "CHANGES_REQUESTED" if "blocking" in levels else "APPROVE"
     return "## Issues\n" + ("\n".join(lines) or "- none") + f"\nVERDICT: {verdict}"
+
+
+def minor_issues(report: str) -> int:
+    """Số lỗi nhẹ reviewer ghi lại: không chặn duyệt, để Claude tự quyết có sửa hay không."""
+    return sum(line.lstrip().startswith("- [minor]") for line in report.splitlines())
 
 
 def reviewer_approved(report: str) -> bool | None:

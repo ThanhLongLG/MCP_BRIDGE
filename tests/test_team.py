@@ -102,6 +102,21 @@ def test_passes_first_round(repo, monkeypatch):
     assert ("reviewer", "read-only", None) in fake.calls
 
 
+def test_tester_works_from_the_plan_not_the_implementer_report(repo, monkeypatch):
+    prompts = []
+
+    class Recorder(FakeCodex):
+        async def __call__(self, prompt, *a, **kw):
+            prompts.append(prompt)
+            return await super().__call__(prompt, *a, **kw)
+
+    fake = Recorder(repo, implementer=[write("tinh.py", FIXED, report="## Done\n- CONG TRA VE SO DUONG")],
+                    tester=[TEST_FILE], reviewer=[verdict("APPROVE")])
+    assert run(fake, monkeypatch, repo)["status"] == "passed"
+    assert "1. return a + b" in prompts[1] and "tinh.py" in prompts[1]  # có plan và danh sách file
+    assert "CONG TRA VE SO DUONG" not in prompts[1]
+
+
 def test_failing_verify_skips_reviewer(repo, monkeypatch):
     fake = FakeCodex(
         repo,
