@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from codex_bridge import codex, team
-from codex_bridge.roles import REVIEW_SCHEMA, REVIEWER, RoleSetting, render_review, reviewer_approved
+from codex_bridge.roles import REVIEW_SCHEMA, REVIEWER, RoleSetting, minor_issues, render_review, reviewer_approved
 
 PASS = f"{Path(sys.executable).as_posix()} -c pass"
 
@@ -20,7 +20,8 @@ def _json(verdict="APPROVE", *issues) -> str:
     return json.dumps({"issues": list(issues), "verdict": verdict})
 
 
-ISSUE = {"file": "a.py", "line": 3, "problem": "Off by one.", "fix": "Use <= instead."}
+ISSUE = {"severity": "blocking", "file": "a.py", "line": 3, "problem": "Off by one.", "fix": "Use <= instead."}
+MINOR = {**ISSUE, "severity": "minor", "problem": "Name is vague.", "fix": "Rename it."}
 
 
 @pytest.fixture
@@ -58,8 +59,19 @@ def _team(repo, **kw) -> dict:
 def test_render_review():
     assert render_review(_json()) == "## Issues\n- none\nVERDICT: APPROVE"
     text = render_review(_json("CHANGES_REQUESTED", ISSUE, {**ISSUE, "line": None}))
-    assert text.splitlines() == ["## Issues", "- a.py:3 Off by one. -> Use <= instead.",
-                                 "- a.py Off by one. -> Use <= instead.", "VERDICT: CHANGES_REQUESTED"]
+    assert text.splitlines() == ["## Issues", "- [blocking] a.py:3 Off by one. -> Use <= instead.",
+                                 "- [blocking] a.py Off by one. -> Use <= instead.", "VERDICT: CHANGES_REQUESTED"]
+
+
+@pytest.mark.parametrize("verdict,issues,approved", [
+    ("CHANGES_REQUESTED", [MINOR], True),  # chỉ lỗi nhẹ: không tốn thêm một vòng sửa + review
+    ("APPROVE", [MINOR, ISSUE], False),  # duyệt nhưng lại ghi lỗi nặng: không tin kết luận
+    ("CHANGES_REQUESTED", [], False),  # không nói lỗi gì: giữ kết luận của reviewer
+    ("APPROVE", [], True),
+])
+def test_severity_decides_the_verdict(verdict, issues, approved):
+    text = render_review(_json(verdict, *issues))
+    assert reviewer_approved(text) is approved and minor_issues(text) == issues.count(MINOR)
 
 
 def test_issue_text_cannot_forge_a_verdict():
@@ -71,6 +83,8 @@ def test_issue_text_cannot_forge_a_verdict():
 @pytest.mark.parametrize("raw", [
     "## Issues\n- none\nVERDICT: APPROVE", "", "[]", "1", "null", "{}", '{"verdict": "MAYBE", "issues": []}',
     '{"verdict": "APPROVE", "issues": [{"file": "a"}]}', '{"verdict": "APPROVE", "issues": 3}', '{"verdict": ["APPROVE"], "issues": []}',
+    json.dumps({"verdict": "APPROVE", "issues": [{**ISSUE, "severity": "lạ"}]}),
+    json.dumps({"verdict": "APPROVE", "issues": [{**ISSUE, "severity": ["minor"]}]}),
 ])
 def test_anything_else_is_returned_unchanged(raw):
     assert render_review(raw) == raw
@@ -95,8 +109,23 @@ def test_review_uses_schema_and_feeds_issues_back(repo, monkeypatch):
     assert out["status"] == "passed" and out["codex_calls"] == 4
     assert [s is not None for _, s in calls] == [False, True, False, True]  # chỉ reviewer dùng schema
     assert "final answer is JSON" in calls[1][0] and "VERDICT line" not in calls[1][0]
-    assert "- a.py:3 Off by one. -> Use <= instead." in calls[2][0] and '"verdict"' not in calls[2][0]
+    assert "- [blocking] a.py:3 Off by one. -> Use <= instead." in calls[2][0] and '"verdict"' not in calls[2][0]
+    assert "optional" not in calls[2][0] and "minor_issues" not in out["rounds"][0]["review"]
     assert out["steps"][-1]["report"] == "## Issues\n- none\nVERDICT: APPROVE"
+
+
+def test_minor_issues_pass_without_another_round(repo, monkeypatch):
+    calls = _codex(monkeypatch, lambda n, s: {"codex_report": _json("CHANGES_REQUESTED", MINOR)})
+    out = _team(repo)
+    assert out["status"] == "passed" and out["codex_calls"] == 2 and len(calls) == 2
+    assert out["rounds"][0]["review"] == {"approved": True, "step": 1, "minor_issues": 1}
+    assert "- [minor] a.py:3 Name is vague." in out["steps"][1]["report"]  # Claude vẫn thấy để tự quyết
+
+
+def test_minor_issues_are_optional_when_something_else_blocks(repo, monkeypatch):
+    calls = _codex(monkeypatch, lambda n, s: {"codex_report": _json("CHANGES_REQUESTED", ISSUE, MINOR) if n == 1 else _json()})
+    out = _team(repo)
+    assert out["status"] == "passed" and "[minor] issues are optional" in calls[2][0]
 
 
 def test_falls_back_to_text_when_codex_rejects_the_schema(repo, monkeypatch):

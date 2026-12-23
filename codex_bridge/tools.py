@@ -65,6 +65,7 @@ async def codex_run_plan(
 
     Trả về báo cáo của Codex (dài quá thì bỏ khúc giữa; bản đầy đủ ở `report_log`), `session_id`
     (dùng cho codex_followup), và danh sách file thay đổi.
+    `session_usage`: số token của phiên (nếu Codex có báo).
     Sau đó nên gọi `codex_review_changes` để tự kiểm tra diff trước khi báo người dùng.
     sandbox="read-only" dùng khi chỉ muốn Codex phân tích, không sửa file.
     Model và mức suy luận: bỏ trống = dùng mặc định của Codex (model mới nhất, effort trong cấu hình
@@ -113,6 +114,7 @@ async def codex_followup(
     giữa chừng (có thể tăng effort khi Codex làm sai nhiều lần). `allowed_paths` cũng vậy: không tự nhớ
     từ lần trước, truyền lại nếu vẫn cần giới hạn.
     `images`: ảnh trong working_dir gửi kèm, ví dụ ảnh chụp chỗ hiển thị sai (tối đa 4).
+    `session_usage` là số token CỘNG DỒN của cả phiên, không phải của riêng lượt này.
     """
     cwd = check_dir(working_dir)
     check_session_id(session_id)
@@ -193,6 +195,8 @@ async def codex_run_team(
     được kiểm tra ở vòng đó). So hai mốc bằng `git diff <mốc> <mốc>`; vòng sau làm hỏng thì dùng codex_restore_checkpoint.
     Luôn tự xem lại `rounds` và diff trước khi báo người dùng; dù status là passed cũng vậy.
     `review.diff_omitted` trong `rounds`: file reviewer không được đưa đủ diff (quá dài), hãy tự xem kỹ.
+    `review.minor_issues`: số lỗi nhỏ reviewer ghi nhận nhưng không chặn duyệt; đọc chúng trong báo cáo rồi tự quyết.
+    `usage`: số token Codex đã dùng (tổng, và riêng từng bước trong `steps`).
     Trong `steps`, chỉ bước cuối và lần review cuối có `report`; các bước khác chỉ có `brief`
     (mục câu hỏi/lỗi của báo cáo), bản đầy đủ ở `report_log`.
     Model và mức suy luận: bỏ trống = dùng mặc định của Codex (model mới nhất, effort trong cấu hình
@@ -260,7 +264,7 @@ async def codex_run_parallel(
     (Codex, hoặc agy nếu role_settings chọn). Tối đa `max_parallel` Codex cùng lúc; tất cả dùng chung
     hạn mức của tài khoản. Với commit=True, kết quả mỗi việc được commit lên nhánh riêng của nó.
 
-    Mỗi việc trả `brief` (mục câu hỏi/lỗi trong báo cáo của Codex), bản đầy đủ ở `report_log`.
+    Mỗi việc trả `brief` (mục câu hỏi/lỗi trong báo cáo của Codex), bản đầy đủ ở `report_log`, và `usage` (số token Codex).
     Server KHÔNG merge. Sau đó: xem `overlapping_files` (nguy cơ xung đột), review từng nhánh bằng
     codex_review_branch, hỏi người dùng trước khi merge, rồi gọi codex_worktree_cleanup.
     `model`, `reasoning_effort`, `role_settings`: như codex_run_team.

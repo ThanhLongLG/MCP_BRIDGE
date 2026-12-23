@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 
 from .agy import agy_args, agy_exec
-from .codex import check_session_id, codex_exec, model_args
+from .codex import check_session_id, codex_exec, model_args, sum_usage, usage_since
 from .config import DEFAULT_TIMEOUT, FILES_MAX, REPORT_CHARS, TEAM_MAX_CODEX_CALLS, TEAM_MAX_ROUNDS, TEAM_MAX_SEC
 from .git import cap, change_hashes, fingerprint, git_summary, is_git_repo, review_diff, touched
 from .roles import (
@@ -29,6 +29,7 @@ from .roles import (
     AGY_ROLES,
     RoleSetting,
     is_test_path,
+    minor_issues,
     pick_engine,
     pick_settings,
     render_review,
@@ -151,20 +152,30 @@ async def run_team(
             return "time_budget_exhausted"
         return None
 
-    def record(role: Role, res: dict, engine: str) -> None:
+    seen_usage: dict[str | None, dict[str, int]] = {}  # số token cộng dồn mới nhất của từng phiên Codex
+
+    def record(role: Role, res: dict, engine: str) -> dict[str, int] | None:
+        """Thêm một bước vào kết quả; trả số token của riêng lượt đó (None nếu không biết)."""
         log = save_log(cwd, f"{role.name}-{engine}-report" if engine != "codex" else f"{role.name}-report",
                        res["codex_report"])
+        usage = None
+        if total := res.get("session_usage"):  # cộng dồn cả phiên: lấy phần của riêng lượt này
+            usage = usage_since(total, seen_usage.get(res["session_id"]))
+            seen_usage[res["session_id"]] = total
+            out["usage"] = sum_usage([out.get("usage"), usage])
         out["steps"].append(
             {
                 "role": role.name,
                 **({"engine": engine} if engine != "codex" else {}),
                 "exit_code": res["exit_code"],
+                **({"usage": usage} if usage else {}),
                 "report": clip(res["codex_report"], REPORT_CHARS),
                 "report_log": log,
                 **({"errors": res["errors"]} if res["errors"] else {}),
                 **({"stderr_tail": res["stderr_tail"]} if res["stderr_tail"] else {}),
             }
         )
+        return usage
 
     agy_off: set[str] = set()  # vai đã lỗi khi chạy agy: các lượt sau dùng Codex
 
@@ -234,14 +245,15 @@ async def run_team(
         await show(key, role.name, "running")
         async with viz.live(view_root, run_id, key):
             res = await codex_turn(role, prompt, m, e, resume, extra)
-        await show(key, role.name, "ok" if res["exit_code"] == 0 else "fail", clip(res["codex_report"], viz.DETAIL_MAX))
-        if writes:
-            if page := await viz.record(cwd, before, res["codex_report"], label, plan_root):
-                out["plan_view"] = page
         out["codex_calls"] += 1
         if res.get("session_id"):
             out["sessions"].setdefault(role.name, res["session_id"])
-        record(role, res, "codex")
+        usage = record(role, res, "codex")
+        await show(key, role.name, "ok" if res["exit_code"] == 0 else "fail", clip(res["codex_report"], viz.DETAIL_MAX),
+                   **({"usage": usage} if usage else {}))
+        if writes:
+            if page := await viz.record(cwd, before, res["codex_report"], label, plan_root):
+                out["plan_view"] = page
         if res["exit_code"] != 0:
             out["status"] = f"{role.name}_failed"
             return None
@@ -287,7 +299,7 @@ async def run_team(
             out.update(await git_summary(cwd))
         out["elapsed_sec"] = round(time.monotonic() - t0)
         await viz.run_end(view_root, run_id, out["status"], codex_calls=out["codex_calls"],
-                          elapsed_sec=out["elapsed_sec"], **({"error": out["error"]} if "error" in out else {}))
+                          elapsed_sec=out["elapsed_sec"], **{k: out[k] for k in ("usage", "error") if k in out})
         return out
 
     async def body() -> dict:
@@ -302,8 +314,7 @@ async def run_team(
                 pass
 
         # 1. Implementer làm theo plan.
-        impl = await call(IMPLEMENTER, IMPLEMENTER.header + task)
-        if impl is None:
+        if await call(IMPLEMENTER, IMPLEMENTER.header + task) is None:
             return await finish()
 
         # 2. Tester chỉ viết test; sửa file nguồn là dừng ngay.
@@ -312,10 +323,8 @@ async def run_team(
             changed = ", ".join(list(before)[:FILES_MAX]) or "(unknown)"
             if len(before) > FILES_MAX:
                 changed += f", ... and {len(before) - FILES_MAX} more"
-            prompt = (
-                f"{TESTER.header}\n{task}\n## Files changed by the implementer\n{changed}\n\n"
-                f"## Implementer report\n{impl['codex_report']}\n"
-            )
+            # Không gửi báo cáo của implementer: tester phải suy ra kết quả đúng từ plan, không theo cách code đã viết.
+            prompt = f"{TESTER.header}\n{task}\n## Files changed by the implementer\n{changed}\n"
             if await call(TESTER, prompt) is None:
                 return await finish()
             if git:
@@ -384,6 +393,8 @@ async def run_team(
                            res["codex_report"], verdict=verdict)
                 # Báo cáo reviewer đã có trong `steps`; ở đây chỉ ghi kết luận để khỏi trả về hai lần.
                 rnd["review"] = {"approved": rv["approved"], "step": len(out["steps"]) - 1}
+                if minor := minor_issues(rv["report"]):
+                    rnd["review"]["minor_issues"] = minor
                 if omitted:  # reviewer phải tự mở các file này: Claude nên tự xem lại chúng
                     rnd["review"].update(diff_omitted=omitted[:REVIEW_LIST_MAX], diff_omitted_count=len(omitted))
 
@@ -418,6 +429,8 @@ async def run_team(
                 feedback += f"\n## Verification failed: `{v['cmd']}` (exit {v['exit_code']})\n```\n{v['output_tail']}\n```\n"
             if rv and rv["approved"] is not True:
                 feedback += f"\n## Reviewer\n{rv['report']}\n"
+                if minor_issues(rv["report"]):
+                    feedback += "([minor] issues are optional: fix one only if the change is tiny and clearly safe.)\n"
                 if rv["approved"] is None:
                     feedback += "(The reviewer gave no VERDICT line; address the issues it lists.)\n"
             if await call(IMPLEMENTER, feedback, resume=resume) is None:

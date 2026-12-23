@@ -8,6 +8,7 @@ from pathlib import Path
 
 from . import config
 from .config import ALLOWED_ROOTS, LOG_DIR_NAME
+from .redact import redact
 
 ARCHIVE_GLOB = "archive-*.zip"
 LOG_BATCH = 10  # nén theo đợt, không nén lại mỗi lần ghi log
@@ -74,6 +75,8 @@ def _real_files(log_dir: Path) -> list[Path]:
 
 
 def save_log(cwd: Path, kind: str, content: str, ext: str = "md") -> str:
+    """Ghi một file log mới, đã che khoá bí mật; trả đường dẫn."""
+    content = redact(content)
     log_dir = _log_dir(cwd)
     log_dir.mkdir(exist_ok=True)
     gitignore = log_dir / ".gitignore"
@@ -144,7 +147,8 @@ def list_logs(cwd: Path, limit: int) -> list[dict]:
         return []
     real = _real_files(log_dir)
     files = sorted((f for f in real if f.suffix == ".md"), reverse=True)[:limit]
-    out = [{"file": f.name, "preview": f.read_text(encoding="utf-8", errors="replace")[:500]} for f in files]
+    # Che lại lúc đọc: log ghi bởi bản cũ chưa được che.
+    out = [{"file": f.name, "preview": redact(f.read_text(encoding="utf-8", errors="replace")[:1000])[:500]} for f in files]
     archives = sorted(a.name for a in real if a.match(ARCHIVE_GLOB))
     if archives:
         out.append({"file": "(log cũ hơn đã nén)", "preview": ", ".join(archives)})

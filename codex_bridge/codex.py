@@ -10,6 +10,7 @@ from pathlib import Path
 from .config import CODEX_BIN, DEFAULT_EFFORT, DEFAULT_MODEL
 from .git import is_git_repo
 from .process import on_progress, run, timed_out
+from .redact import redact
 
 
 def parse_jsonl(stdout: str) -> tuple[str | None, list[str]]:
@@ -32,6 +33,41 @@ def parse_jsonl(stdout: str) -> tuple[str | None, list[str]]:
             if msg:
                 errors.append(str(msg))
     return session_id, errors
+
+
+USAGE_KEYS = ("input_tokens", "cached_input_tokens", "output_tokens")
+
+
+def parse_usage(stdout: str) -> dict[str, int] | None:
+    """Số token trong sự kiện `turn.completed` cuối cùng; None nếu không có (lỗi, hết giờ, Codex đổi định dạng).
+
+    Codex báo số CỘNG DỒN của cả phiên, kể cả các lượt trước khi `resume` (đã kiểm tra trên CLI 0.179.0).
+    """
+    usage = None
+    for line in stdout.splitlines():
+        if '"turn.completed"' not in line:
+            continue
+        try:
+            ev = json.loads(line)
+            if ev["type"] == "turn.completed":
+                found = {k: ev["usage"][k] for k in USAGE_KEYS}
+                usage = found if all(type(n) is int and n >= 0 for n in found.values()) else usage
+        except (ValueError, KeyError, TypeError):
+            continue
+    return usage
+
+
+def usage_since(now: dict[str, int], before: dict[str, int] | None) -> dict[str, int]:
+    """Phần của riêng lượt này, từ hai số cộng dồn của cùng phiên. Số giảm nghĩa là không cộng dồn: giữ nguyên."""
+    if not before or any(now[k] < before[k] for k in USAGE_KEYS):
+        return now
+    return {k: now[k] - before[k] for k in USAGE_KEYS}
+
+
+def sum_usage(items) -> dict[str, int] | None:
+    """Tổng của nhiều lượt, bỏ qua lượt không có số; None nếu không lượt nào có."""
+    found = [u for u in items if u]
+    return {k: sum(u[k] for u in found) for k in USAGE_KEYS} if found else None
 
 
 # Codex bọc lệnh trong shell: '"C:\\...\\powershell.exe" -Command 'python -m unittest'', "/bin/bash -lc '...'".
@@ -71,7 +107,7 @@ def describe_event(line: str, cwd: Path) -> str | None:
             return None
     except (ValueError, KeyError, TypeError, AttributeError):  # định dạng lạ: bỏ qua
         return None
-    text = " ".join(text.split())
+    text = redact(" ".join(text[: 20 * STEP_MAX].split()))  # che trước khi cắt, để không sót nửa đầu của khoá
     return text if len(text) <= STEP_MAX else text[: STEP_MAX - 1] + "…"
 
 
@@ -151,10 +187,12 @@ async def codex_exec(
     result = {
         "exit_code": code,
         "session_id": session_id or resume_session,
-        "codex_report": final or "(Codex không trả về báo cáo cuối)",
-        "errors": errors,
-        "stderr_tail": stderr[-2000:] if code != 0 else "",
+        "codex_report": redact(final) or "(Codex không trả về báo cáo cuối)",
+        "errors": [redact(e) for e in errors],
+        "stderr_tail": redact(stderr[-4000:])[-2000:] if code != 0 else "",
     }
+    if usage := parse_usage(stdout):
+        result["session_usage"] = usage
     if timed_out(code, stderr):
         result["timed_out"] = True
         if result["session_id"]:
