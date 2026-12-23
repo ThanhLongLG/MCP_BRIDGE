@@ -436,7 +436,9 @@ async def run_codex(cwd: Path, tool: str, title: str, label: str, writes: bool, 
     ok = res.get("exit_code") == 0
     await run_event(cwd, run_id, "codex", "Codex", "ok" if ok else "fail", clip(res.get("codex_report", ""), DETAIL_MAX))
     page = await record(cwd, before, res.get("codex_report", ""), label)
-    await run_end(cwd, run_id, "done" if ok else "failed", codex_calls=1)
+    # codex_followup nối phiên cũ: số token là của cả phiên, không phải của lần chạy này, nên không hiện.
+    usage = res.get("session_usage") if tool != "codex_followup" else None
+    await run_end(cwd, run_id, "done" if ok else "failed", codex_calls=1, **({"usage": usage} if usage else {}))
     if page := page or page_path(cwd):
         res["plan_view"] = page
     return res

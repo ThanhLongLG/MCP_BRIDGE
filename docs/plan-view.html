@@ -374,6 +374,13 @@ function renderNow(plan, steps, runs) {
 
 const RUN_LABEL = { running: "đang chạy", passed: "đạt", done: "xong", failed: "thất bại", error: "lỗi" };
 
+// Token của cả lần chạy (chỉ Codex): "đọc" gồm cả phần lấy lại từ bộ nhớ đệm, rẻ hơn nhiều.
+function tokens(u) {
+  if (!u) return "";
+  const n = x => (Number(x) || 0).toLocaleString("vi-VN");
+  return ` · ${n(u.input_tokens)} token đọc (${n(u.cached_input_tokens)} từ bộ nhớ đệm), ${n(u.output_tokens)} token viết`;
+}
+
 function runHtml(run, first) {
   const st = run.status || "running";
   const c = st === "running" ? "var(--doing)" : RUN_OK.has(st) ? "var(--done)" : "#ef4444";
@@ -399,7 +406,7 @@ function runHtml(run, first) {
     <summary><span class="tool">${esc(run.tool || "")}</span><span class="rt">${esc(run.title || "")}</span>
       <span class="badge" style="--c:${c}" title="${esc(run.error || "")}">${esc(label)}</span>
       ${run.error ? `<span class="tool">${esc(run.error)}</span>` : ""}
-      <span class="meta2">${esc(time)}${run.codex_calls != null ? ` · ${run.codex_calls} lượt Codex` : ""}</span></summary>
+      <span class="meta2">${esc(time)}${run.codex_calls != null ? ` · ${run.codex_calls} lượt Codex` : ""}${tokens(run.usage)}</span></summary>
     ${taskHtml(run.id, run.task)}
     ${body || '<div class="rnd"><div class="rl"></div><div>Chưa có sự kiện.</div></div>'}</details>`;
 }

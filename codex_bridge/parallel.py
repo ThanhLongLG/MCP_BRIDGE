@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 from . import worktree as wt
 from .agy import agy_exec
-from .codex import codex_exec
+from .codex import codex_exec, sum_usage
 from .config import DEFAULT_TIMEOUT, FILES_MAX, LOG_DIR_NAME, MAX_PARALLEL, MAX_PARALLEL_TASKS, PLAN_HEADER
 from .git import branch_files, cap, changed_paths
 from .team import check_settings, run_team
@@ -71,6 +71,8 @@ async def _single(
     m, e = pick_settings("implementer", codex_settings, model, effort)
     res = await codex_exec(prompt, work, "workspace-write", m, timeout_sec, effort=e)
     item["codex_calls"] = 1
+    if usage := res.get("session_usage"):  # phiên mới, một lượt: số của phiên cũng là số của việc này
+        item["usage"] = usage
     # Ghi trước khi commit: sau commit diff so với HEAD sẽ rỗng.
     await viz.record(work, before, res["codex_report"], f"việc {t.name}", plan_root=cwd)
     return res
@@ -160,6 +162,7 @@ async def run_parallel(
                         status=res["status"],
                         codex_calls=res["codex_calls"],
                         **({"agy_calls": res["agy_calls"]} if res.get("agy_calls") else {}),
+                        **({"usage": res["usage"]} if res.get("usage") else {}),
                         report=(res["steps"][-1].get("report", "") if res["steps"] else ""),
                         rounds=len(res["rounds"]),
                         **({"error": res["error"]} if "error" in res else {}),
@@ -200,9 +203,10 @@ async def run_parallel(
         await viz.run_abort(cwd, run_id, e)
         raise
     failed = sum(r["status"] not in ("done", "passed") for r in results)
+    usage = sum_usage(r.get("usage") for r in results)
     await viz.run_end(cwd, run_id, "done" if not failed else f"{failed}/{len(results)} việc chưa đạt",
                       codex_calls=sum(r.get("codex_calls", 0) for r in results),
-                      elapsed_sec=round(time.monotonic() - t0))
+                      elapsed_sec=round(time.monotonic() - t0), **({"usage": usage} if usage else {}))
 
     owners: dict[str, list[str]] = {}
     for r in results:
@@ -222,6 +226,7 @@ async def run_parallel(
         "max_parallel": max(1, max_parallel),
         "codex_calls": sum(r.get("codex_calls", 0) for r in results),
         **({"agy_calls": n} if (n := sum(r.get("agy_calls", 0) for r in results)) else {}),
+        **({"usage": usage} if usage else {}),
         "elapsed_sec": round(time.monotonic() - t0),
         "tasks": results,
         "overlapping_files": dict(list(overlap.items())[:FILES_MAX]),

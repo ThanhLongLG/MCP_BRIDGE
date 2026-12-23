@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 
 from .agy import agy_args, agy_exec
-from .codex import check_session_id, codex_exec, model_args
+from .codex import check_session_id, codex_exec, model_args, sum_usage, usage_since
 from .config import DEFAULT_TIMEOUT, FILES_MAX, REPORT_CHARS, TEAM_MAX_CODEX_CALLS, TEAM_MAX_ROUNDS, TEAM_MAX_SEC
 from .git import cap, change_hashes, fingerprint, git_summary, is_git_repo, review_diff, touched
 from .roles import (
@@ -152,14 +152,22 @@ async def run_team(
             return "time_budget_exhausted"
         return None
 
+    seen_usage: dict[str | None, dict[str, int]] = {}  # số token cộng dồn mới nhất của từng phiên Codex
+
     def record(role: Role, res: dict, engine: str) -> None:
         log = save_log(cwd, f"{role.name}-{engine}-report" if engine != "codex" else f"{role.name}-report",
                        res["codex_report"])
+        usage = None
+        if total := res.get("session_usage"):  # cộng dồn cả phiên: lấy phần của riêng lượt này
+            usage = usage_since(total, seen_usage.get(res["session_id"]))
+            seen_usage[res["session_id"]] = total
+            out["usage"] = sum_usage([out.get("usage"), usage])
         out["steps"].append(
             {
                 "role": role.name,
                 **({"engine": engine} if engine != "codex" else {}),
                 "exit_code": res["exit_code"],
+                **({"usage": usage} if usage else {}),
                 "report": clip(res["codex_report"], REPORT_CHARS),
                 "report_log": log,
                 **({"errors": res["errors"]} if res["errors"] else {}),
@@ -288,7 +296,7 @@ async def run_team(
             out.update(await git_summary(cwd))
         out["elapsed_sec"] = round(time.monotonic() - t0)
         await viz.run_end(view_root, run_id, out["status"], codex_calls=out["codex_calls"],
-                          elapsed_sec=out["elapsed_sec"], **({"error": out["error"]} if "error" in out else {}))
+                          elapsed_sec=out["elapsed_sec"], **{k: out[k] for k in ("usage", "error") if k in out})
         return out
 
     async def body() -> dict:

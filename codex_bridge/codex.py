@@ -34,6 +34,41 @@ def parse_jsonl(stdout: str) -> tuple[str | None, list[str]]:
     return session_id, errors
 
 
+USAGE_KEYS = ("input_tokens", "cached_input_tokens", "output_tokens")
+
+
+def parse_usage(stdout: str) -> dict[str, int] | None:
+    """Số token trong sự kiện `turn.completed` cuối cùng; None nếu không có (lỗi, hết giờ, Codex đổi định dạng).
+
+    Codex báo số CỘNG DỒN của cả phiên, kể cả các lượt trước khi `resume` (đã kiểm tra trên CLI 0.179.0).
+    """
+    usage = None
+    for line in stdout.splitlines():
+        if '"turn.completed"' not in line:
+            continue
+        try:
+            ev = json.loads(line)
+            if ev["type"] == "turn.completed":
+                found = {k: ev["usage"][k] for k in USAGE_KEYS}
+                usage = found if all(type(n) is int and n >= 0 for n in found.values()) else usage
+        except (ValueError, KeyError, TypeError):
+            continue
+    return usage
+
+
+def usage_since(now: dict[str, int], before: dict[str, int] | None) -> dict[str, int]:
+    """Phần của riêng lượt này, từ hai số cộng dồn của cùng phiên. Số giảm nghĩa là không cộng dồn: giữ nguyên."""
+    if not before or any(now[k] < before[k] for k in USAGE_KEYS):
+        return now
+    return {k: now[k] - before[k] for k in USAGE_KEYS}
+
+
+def sum_usage(items) -> dict[str, int] | None:
+    """Tổng của nhiều lượt, bỏ qua lượt không có số; None nếu không lượt nào có."""
+    found = [u for u in items if u]
+    return {k: sum(u[k] for u in found) for k in USAGE_KEYS} if found else None
+
+
 # Codex bọc lệnh trong shell: '"C:\\...\\powershell.exe" -Command 'python -m unittest'', "/bin/bash -lc '...'".
 _SHELL_WRAP = re.compile(r'^"?[^"\s]*?(?:powershell|pwsh|bash|zsh|sh|cmd)(?:\.exe)?"?\s+(?:[-/][A-Za-z]+\s+)+(.*)$', re.S | re.I)
 _KIND = {"add": "tạo", "delete": "xoá", "update": "sửa"}
@@ -155,6 +190,8 @@ async def codex_exec(
         "errors": errors,
         "stderr_tail": stderr[-2000:] if code != 0 else "",
     }
+    if usage := parse_usage(stdout):
+        result["session_usage"] = usage
     if timed_out(code, stderr):
         result["timed_out"] = True
         if result["session_id"]:
