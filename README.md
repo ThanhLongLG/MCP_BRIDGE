@@ -170,6 +170,7 @@ implementer làm theo plan ─► tester viết test ─► server chạy verify
 - Khi kiểm tra đã đạt (và reviewer đã duyệt), implementer xem ảnh, sửa những chỗ xấu nhất, rồi mọi thứ được kiểm tra lại. Dùng được cho cả Codex và Gemini.
 - Mỗi vòng xem hình tốn thêm một lượt agent; `visual_rounds` mặc định 1, tối đa 3, không trừ vào `max_rounds`. Agent thấy không cần sửa thì dừng luôn.
 - Ảnh phải nằm trong `working_dir` và được lệnh kiểm tra tạo mới (nên để trong thư mục đã gitignore). Thiếu ảnh hay ảnh cũ thì bỏ qua bước này, lý do ở `look.skipped`; kết quả vẫn là `passed`.
+- Lượt xem hình bị lỗi (mất mạng, hết hạn mức...) mà chưa đổi file nào thì cũng vậy. Đã sửa dở thì `status` báo lỗi và có `look.failed`, vì bản đó chưa được kiểm tra lại; muốn về bản đã đạt thì dùng mốc của vòng đó.
 - Không truyền `preview_images` thì nhóm chạy y như trước. `codex_run_parallel` chưa có bước này.
 
 Tiết kiệm lượt: tắt `write_tests` (không viết test) hoặc `review` (không review). Dù `status` là `passed`, Claude vẫn nên tự xem diff trước khi báo bạn.

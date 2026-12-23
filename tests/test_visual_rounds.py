@@ -112,6 +112,37 @@ def test_no_budget_left_keeps_the_passed_status(scene, monkeypatch):
     assert out["rounds"][0]["look"] == {"skipped": "codex_budget_exhausted"}
 
 
+class LookFails(SeeingCodex):
+    """Codex lỗi (mất mạng, hết hạn mức, ảnh hỏng...) đúng ở lượt có ảnh."""
+
+    async def __call__(self, prompt, *a, images=None, **kw):
+        res = await super().__call__(prompt, *a, images=images, **kw)
+        return {**res, "exit_code": 1, "errors": ["lỗi"]} if images else res
+
+
+def test_failed_look_that_changed_nothing_keeps_the_passed_status(scene, monkeypatch):
+    fake = LookFails(scene, implementer=[write("tinh.py", FIXED), noop])
+    out = go(fake, monkeypatch, scene, visual_rounds=2)
+    assert out["status"] == "passed" and out["codex_calls"] == 2 and len(out["rounds"]) == 1
+    assert out["rounds"][0]["look"] == {"skipped": "implementer_failed", "step": 1}
+    assert out["steps"][1]["errors"] == ["lỗi"]
+
+
+def test_failed_look_that_left_edits_is_reported(scene, monkeypatch):
+    # Sửa dở rồi lỗi: bản này chưa được kiểm tra lại, không được báo là đạt.
+    fake = LookFails(scene, implementer=[write("tinh.py", FIXED), write("tinh.py", BUG)])
+    out = go(fake, monkeypatch, scene)
+    assert out["status"] == "implementer_failed"
+    assert out["rounds"][0]["look"] == {"changed": True, "failed": "implementer_failed", "step": 1}
+
+
+def test_look_outside_allowed_paths_is_still_reported(scene, monkeypatch):
+    fake = SeeingCodex(scene, implementer=[write("tinh.py", FIXED), write("mau.txt", "do")])
+    out = go(fake, monkeypatch, scene, allowed_paths=["tinh.py"])
+    assert out["status"] == "outside_allowed_paths" and out["outside_files"] == ["mau.txt"]
+    assert out["rounds"][0]["look"]["failed"] == "outside_allowed_paths"
+
+
 def test_bad_preview_path_fails_before_any_call(scene, monkeypatch):
     fake = SeeingCodex(scene, implementer=[])
     with pytest.raises(ValueError, match="working_dir"):

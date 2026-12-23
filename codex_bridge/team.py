@@ -6,7 +6,8 @@ Mỗi vòng tốn tối đa 2 lượt (reviewer + implementer sửa), cộng 1-2
 Ngân sách `max_codex_calls` tính mọi lượt agent: Codex và agy.
 
 Có `preview_images` thì khi đã đạt, implementer được xem ảnh mà lệnh kiểm tra vừa tạo và sửa hình, rồi kiểm tra lại
-từ đầu. Vòng xem hình không trừ vào `max_rounds`; không gửi được ảnh thì bỏ qua, kết quả vẫn là đã đạt.
+từ đầu. Vòng xem hình không trừ vào `max_rounds`; không gửi được ảnh, hoặc lượt xem lỗi mà chưa đổi file nào,
+thì bỏ qua: kết quả vẫn là đã đạt.
 """
 
 from __future__ import annotations
@@ -248,7 +249,7 @@ async def run_team(
 
     async def look(rnd: dict, since: float) -> bool | None:
         """Cho implementer xem ảnh vừa render rồi sửa. True: có sửa, cần kiểm tra lại; False: không sửa hoặc
-        không xem được (lý do ở `skipped`), coi như xong; None: lượt đó lỗi, `status` đã được đặt."""
+        không xem được (lý do ở `skipped`), coi như xong; None: lượt đó lỗi khi đã sửa file, `status` đã được đặt."""
         resume = out["sessions"].get("implementer")
         skipped = images.problem(cwd, preview, newer_than=since) or budget_reason() or (None if resume else "no_session_id")
         if skipped:
@@ -256,11 +257,19 @@ async def run_team(
             return False
         before = await fingerprint(cwd) if git else None
         prompt = images.LOOK_PROMPT.format(names=", ".join(preview))
-        if await call(IMPLEMENTER, prompt, resume=resume, images=preview) is None:
-            return None
+        res = await call(IMPLEMENTER, prompt, resume=resume, images=preview)
         changed = not git or await fingerprint(cwd) != before
-        rnd["look"] = {"changed": changed, "step": len(out["steps"]) - 1}
-        return changed
+        step = len(out["steps"]) - 1
+        if res is not None:
+            rnd["look"] = {"changed": changed, "step": step}
+            return changed
+        if changed:  # sửa dở (hoặc không có git để biết): bản này chưa được kiểm tra lại
+            rnd["look"] = {"changed": changed, "failed": out["status"], "step": step}
+            return None
+        # Lượt xem lỗi mà chưa đổi file nào: bản đã đạt vẫn còn nguyên.
+        rnd["look"] = {"skipped": out["status"], "step": step}
+        out["status"] = "running"
+        return False
 
     async def finish() -> dict:
         # Chỉ giữ output kiểm tra của vòng cuối; các vòng trước còn đường dẫn `log` (đỡ tốn ngữ cảnh).
