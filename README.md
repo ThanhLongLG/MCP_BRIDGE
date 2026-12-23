@@ -118,6 +118,8 @@ Claude sẽ đọc code, viết plan, gọi Codex, xem diff, nhờ Codex sửa n
 3. Claude xem diff bằng `codex_review_changes`.
 4. Có chỗ sai hoặc Codex hỏi lại → Claude gọi `codex_followup` với `session_id`: Codex sửa tiếp **trong cùng phiên**, nhớ những gì đã làm.
 
+Việc cần nhìn (giao diện, hình vẽ, video): truyền `images`, tối đa 4 ảnh nằm trong dự án, ví dụ mẫu thiết kế hoặc ảnh chụp chỗ hiển thị sai (nói "gửi kèm ảnh `out/loi.png` cho Codex xem"). Dùng được cho cả `codex_run_plan` và `codex_followup`.
+
 Muốn Codex chỉ phân tích, không sửa file: `sandbox="read-only"` (nói "chỉ cho Codex đọc, đừng sửa").
 
 ### 2. Nhóm chia vai: `codex_run_team`
@@ -158,6 +160,18 @@ implementer làm theo plan ─► tester viết test ─► server chạy verify
 - Không đụng tới nhánh, commit, phần bạn đã `git add` và file bị gitignore. Mốc nằm ở `refs/codex-bridge/`: `git push` thường không đẩy lên, nhưng `git log --all` có hiện.
 - Giữ mốc của 5 lần chạy gần nhất. Không chụp khi `working_dir` (không tính file bị gitignore) quá 200 MB (kết quả có `checkpoint_error`). `codex_run_parallel` không chụp, vì mỗi việc đã có nhánh riêng.
 - Xoá hết mốc: `git for-each-ref --format="delete %(refname)" refs/codex-bridge/ | git update-ref --stdin`.
+
+**Cho agent xem hình rồi tự sửa** (tuỳ chọn, cho giao diện, hình vẽ, video): lệnh kiểm tra chỉ biết chạy được hay không, không biết đẹp hay xấu. Truyền `preview_images` là ảnh mà lệnh kiểm tra tạo ra mỗi lần chạy, ví dụ ảnh ghép các khung hình:
+
+```json
+"verify_cmd": "node render.mjs", "preview_images": ["out/sheet.png"], "visual_rounds": 1
+```
+
+- Khi kiểm tra đã đạt (và reviewer đã duyệt), implementer xem ảnh, sửa những chỗ xấu nhất, rồi mọi thứ được kiểm tra lại. Dùng được cho cả Codex và Gemini.
+- Mỗi vòng xem hình tốn thêm một lượt agent; `visual_rounds` mặc định 1, tối đa 3, không trừ vào `max_rounds`. Agent thấy không cần sửa thì dừng luôn.
+- Ảnh phải nằm trong `working_dir` và được lệnh kiểm tra tạo mới (nên để trong thư mục đã gitignore). Thiếu ảnh hay ảnh cũ thì bỏ qua bước này, lý do ở `look.skipped`; kết quả vẫn là `passed`.
+- Lượt xem hình bị lỗi (mất mạng, hết hạn mức...) mà chưa đổi file nào thì cũng vậy. Đã sửa dở thì `status` báo lỗi và có `look.failed`, vì bản đó chưa được kiểm tra lại; muốn về bản đã đạt thì dùng mốc của vòng đó.
+- Không truyền `preview_images` thì nhóm chạy y như trước. `codex_run_parallel` chưa có bước này.
 
 Tiết kiệm lượt: tắt `write_tests` (không viết test) hoặc `review` (không review). Dù `status` là `passed`, Claude vẫn nên tự xem diff trước khi báo bạn.
 
@@ -313,7 +327,7 @@ Hook không bao giờ làm gián đoạn Claude (lỗi bị bỏ qua). File bị
 
 | Tool | Việc làm |
 |---|---|
-| `codex_run_plan(plan, working_dir, sandbox, model, reasoning_effort, timeout_sec, allowed_paths)` | Giao một plan cho Codex, chờ xong, trả báo cáo + `session_id` + file đã đổi |
+| `codex_run_plan(plan, working_dir, sandbox, model, reasoning_effort, timeout_sec, allowed_paths, images)` | Giao một plan cho Codex, chờ xong, trả báo cáo + `session_id` + file đã đổi |
 | `codex_followup(session_id, message, working_dir, ...)` | Nhắn tiếp trong cùng phiên Codex (sửa lỗi, trả lời câu hỏi) |
 | `codex_review_changes(working_dir, paths, max_chars)` | `git diff` so với HEAD (cả thay đổi đã stage) + file mới chưa track, chỉ trong `working_dir` (đường dẫn tính theo thư mục đó) |
 | `codex_history(working_dir, limit)` | Liệt kê plan/báo cáo gần đây trong `.codex-bridge/` |
@@ -396,6 +410,7 @@ codex_bridge/
   codex.py                gọi `codex exec`, đọc JSONL   ← phần duy nhất phụ thuộc Codex CLI
   agy.py                  gọi Antigravity CLI (Gemini): reviewer chỉ đọc, implementer sửa file
   roles.py                các vai: lời dặn + sandbox; cài đặt theo vai
+  images.py               kiểm tra ảnh gửi kèm cho agent; lời dặn của vòng xem hình
   scope.py                giới hạn file được sửa cho từng việc (allowed_paths)
   verify.py               chạy lệnh kiểm tra (allowlist, không qua shell)
   team.py                 vòng lặp nhiều vai và các rào chắn

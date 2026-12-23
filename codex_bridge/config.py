@@ -73,6 +73,7 @@ VERIFY_TAIL_LINES = 60
 TEAM_MAX_ROUNDS = 3
 TEAM_MAX_CODEX_CALLS = 8
 TEAM_MAX_NEW_TESTS = 10
+TEAM_MAX_VISUAL_ROUNDS = 3  # trần của `visual_rounds`: mỗi vòng xem hình tốn thêm một lượt implementer
 # Ngân sách thời gian cho cả một lần chạy nhóm: hết giờ thì không bắt đầu bước mới.
 TEAM_MAX_SEC = int(os.environ.get("CODEX_TEAM_MAX_SEC", "3600"))
 

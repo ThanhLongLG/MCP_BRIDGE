@@ -117,8 +117,10 @@ async def codex_exec(
     resume_session: str | None = None,
     effort: str | None = None,
     schema: dict | None = None,
+    images: list[str] | None = None,
 ) -> dict:
-    """`schema`: JSON Schema cho câu trả lời cuối; `codex_report` khi đó là chuỗi JSON theo schema."""
+    """`schema`: JSON Schema cho câu trả lời cuối; `codex_report` khi đó là chuỗi JSON theo schema.
+    `images`: ảnh gửi kèm, đường dẫn đã qua images.check."""
     with tempfile.TemporaryDirectory() as tmp:
         last_msg_file = Path(tmp) / "last_message.md"
         cmd = [CODEX_BIN, "exec", "--json", "-o", str(last_msg_file), "--sandbox", sandbox]
@@ -131,6 +133,7 @@ async def codex_exec(
             cmd.append("--skip-git-repo-check")
         if resume_session:
             cmd += ["resume", check_session_id(resume_session)]
+        cmd += [f"--image={p}" for p in images or []]  # có dấu "=": cờ này không nuốt mất "-" ở cuối
         cmd.append("-")  # đọc prompt từ stdin -> tránh giới hạn độ dài / lỗi dấu ngoặc trên Windows
 
         tell = on_progress.get()

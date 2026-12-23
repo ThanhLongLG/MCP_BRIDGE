@@ -4,6 +4,10 @@ Server tự chạy lệnh kiểm tra (không tốn lượt Codex). Reviewer ch�
 test còn fail thì implementer đằng nào cũng phải sửa, review lúc đó tốn lượt mà ít giá trị.
 Mỗi vòng tốn tối đa 2 lượt (reviewer + implementer sửa), cộng 1-2 lượt ở đầu (implementer, tester).
 Ngân sách `max_codex_calls` tính mọi lượt agent: Codex và agy.
+
+Có `preview_images` thì khi đã đạt, implementer được xem ảnh mà lệnh kiểm tra vừa tạo và sửa hình, rồi kiểm tra lại
+từ đầu. Vòng xem hình không trừ vào `max_rounds`; không gửi được ảnh, hoặc lượt xem lỗi mà chưa đổi file nào,
+thì bỏ qua: kết quả vẫn là đã đạt.
 """
 
 from __future__ import annotations
@@ -31,7 +35,7 @@ from .roles import (
     reviewer_approved,
 )
 from .verify import parse_cmd, run_verify
-from . import checkpoint, scope, viz
+from . import checkpoint, images, scope, viz
 from .workspace import brief, clip, save_log
 
 REVIEW_DIFF_CHARS = 20000
@@ -94,15 +98,19 @@ async def run_team(
     plan_root: Path | None = None,
     allowed_paths: list[str] | None = None,
     checkpoints: bool = True,
+    preview_images: list[str] | None = None,
+    visual_rounds: int = 1,
 ) -> dict:
     """`plan_root`: dự án có trang plan-view để ghi file Codex sửa (mặc định `cwd`; worktree thì là repo chính).
-    `checkpoints`: chụp thư mục trước khi chạy và ở mỗi vòng (xem checkpoint.py)."""
+    `checkpoints`: chụp thư mục trước khi chạy và ở mỗi vòng (xem checkpoint.py).
+    `preview_images`: ảnh do lệnh kiểm tra tạo ra, cho implementer xem tối đa `visual_rounds` lần."""
     # Kiểm tra lệnh và mức suy luận trước khi tốn lượt Codex nào.
     check_settings(model, reasoning_effort, role_settings)
     parse_cmd(verify_cmd)
     if quick_verify_cmd:
         parse_cmd(quick_verify_cmd)
     allowed = await scope.prepare(cwd, allowed_paths)
+    preview = images.normalize(cwd, preview_images)
 
     t0 = time.monotonic()
     task = f"## Goal\n{goal}\n\n## Plan\n{plan}{scope.rule(allowed)}\n"
@@ -162,23 +170,24 @@ async def run_team(
 
     schema_off = False  # Codex từ chối schema một lần: các vòng sau dùng luôn dạng văn bản
 
-    async def codex_turn(role: Role, prompt: str, model: str | None, effort: str | None, resume: str | None) -> dict:
+    async def codex_turn(role: Role, prompt: str, model: str | None, effort: str | None, resume: str | None, extra: dict) -> dict:
         """Một lượt Codex. Vai có schema thì xin JSON rồi đổi về dạng văn bản chung; bị từ chối thì hỏi lại bằng văn bản."""
         nonlocal schema_off
         if role.schema and not schema_off:
             res = await codex_exec(role.schema_header + prompt.removeprefix(role.header), cwd, role.sandbox, model,
-                                   timeout_sec, resume_session=resume, effort=effort, schema=role.schema)
+                                   timeout_sec, resume_session=resume, effort=effort, schema=role.schema, **extra)
             if not _schema_rejected(res):
                 return {**res, "codex_report": render_review(res["codex_report"])}
             schema_off = True  # bị từ chối trước khi model chạy nên không tính là một lượt
-        return await codex_exec(prompt, cwd, role.sandbox, model, timeout_sec, resume_session=resume, effort=effort)
+        return await codex_exec(prompt, cwd, role.sandbox, model, timeout_sec, resume_session=resume, effort=effort, **extra)
 
-    async def call(role: Role, prompt: str, resume: str | None = None) -> dict | None:
-        """Như `run_role`, thêm kiểm tra allowed_paths: vai sửa ra ngoài phạm vi thì dừng, không tự hoàn tác."""
+    async def call(role: Role, prompt: str, resume: str | None = None, **extra) -> dict | None:
+        """Như `run_role`, thêm kiểm tra allowed_paths: vai sửa ra ngoài phạm vi thì dừng, không tự hoàn tác.
+        `extra`: tham số thêm cho codex_exec / agy_exec (`images`)."""
         if not allowed or role.sandbox != "workspace-write":
-            return await run_role(role, prompt, resume)
+            return await run_role(role, prompt, resume, **extra)
         before = await change_hashes(cwd)
-        res = await run_role(role, prompt, resume)
+        res = await run_role(role, prompt, resume, **extra)
         bad = scope.outside(allowed, touched(before, await change_hashes(cwd)), tests_ok=role is TESTER)
         if not bad:
             return res
@@ -187,7 +196,7 @@ async def run_team(
             out["status"] = "outside_allowed_paths"
         return None
 
-    async def run_role(role: Role, prompt: str, resume: str | None = None) -> dict | None:
+    async def run_role(role: Role, prompt: str, resume: str | None = None, **extra) -> dict | None:
         """Gọi Codex/agy cho một vai. Trả None (và đặt status) nếu hết ngân sách hoặc Codex lỗi."""
         reason = budget_reason()
         if reason:
@@ -200,7 +209,7 @@ async def run_team(
         if pick_engine(role.name, role_settings) == "agy" and role.name not in agy_off:
             before = await viz.snapshot(cwd) if writes else None
             await show(key, f"{role.name} (agy)", "running")
-            res = await agy_exec(prompt, cwd, m, timeout_sec, effort=e, writes=writes, resume=resume)
+            res = await agy_exec(prompt, cwd, m, timeout_sec, effort=e, writes=writes, resume=resume, **extra)
             out["agy_calls"] = out.get("agy_calls", 0) + 1
             record(role, res, "agy")
             if writes and (page := await viz.record(cwd, before, res["codex_report"], f"{label} (agy)", plan_root)):
@@ -224,7 +233,7 @@ async def run_team(
         before = await viz.snapshot(cwd) if writes else None
         await show(key, role.name, "running")
         async with viz.live(view_root, run_id, key):
-            res = await codex_turn(role, prompt, m, e, resume)
+            res = await codex_turn(role, prompt, m, e, resume, extra)
         await show(key, role.name, "ok" if res["exit_code"] == 0 else "fail", clip(res["codex_report"], viz.DETAIL_MAX))
         if writes:
             if page := await viz.record(cwd, before, res["codex_report"], label, plan_root):
@@ -237,6 +246,30 @@ async def run_team(
             out["status"] = f"{role.name}_failed"
             return None
         return res
+
+    async def look(rnd: dict, since: float) -> bool | None:
+        """Cho implementer xem ảnh vừa render rồi sửa. True: có sửa, cần kiểm tra lại; False: không sửa hoặc
+        không xem được (lý do ở `skipped`), coi như xong; None: lượt đó lỗi khi đã sửa file, `status` đã được đặt."""
+        resume = out["sessions"].get("implementer")
+        skipped = images.problem(cwd, preview, newer_than=since) or budget_reason() or (None if resume else "no_session_id")
+        if skipped:
+            rnd["look"] = {"skipped": skipped}
+            return False
+        before = await fingerprint(cwd) if git else None
+        prompt = images.LOOK_PROMPT.format(names=", ".join(preview))
+        res = await call(IMPLEMENTER, prompt, resume=resume, images=preview)
+        changed = not git or await fingerprint(cwd) != before
+        step = len(out["steps"]) - 1
+        if res is not None:
+            rnd["look"] = {"changed": changed, "step": step}
+            return changed
+        if changed:  # sửa dở (hoặc không có git để biết): bản này chưa được kiểm tra lại
+            rnd["look"] = {"changed": changed, "failed": out["status"], "step": step}
+            return None
+        # Lượt xem lỗi mà chưa đổi file nào: bản đã đạt vẫn còn nguyên.
+        rnd["look"] = {"skipped": out["status"], "step": step}
+        out["status"] = "running"
+        return False
 
     async def finish() -> dict:
         # Chỉ giữ output kiểm tra của vòng cuối; các vòng trước còn đường dẫn `log` (đỡ tốn ngữ cảnh).
@@ -294,7 +327,9 @@ async def run_team(
 
         # 3. Vòng lặp: kiểm tra -> review -> sửa.
         last_fp, last_sig = None, None
-        for r in range(1, max_rounds + 1):
+        looks_left = visual_rounds if preview else 0
+        last_round = max_rounds
+        for r in range(1, max_rounds + looks_left + 1):
             rnd: dict = {"round": r}
             out["rounds"].append(rnd)
             if git:
@@ -306,6 +341,7 @@ async def run_team(
                 rnd.update(await mark(f"r{r}"))
 
             await show(f"r{r}-verify", "test", "running", cmd=quick_verify_cmd or verify_cmd)
+            since = time.time() - 2  # trừ hao: đồng hồ của ổ đĩa có thể làm tròn tới 2 giây
             v = await run_verify(quick_verify_cmd or verify_cmd, cwd, label=f"verify-r{r}")
             rnd["verify"] = v
             await show(f"r{r}-verify", "test", "warn" if v["timed_out"] else "ok" if v["passed"] else "fail",
@@ -352,9 +388,18 @@ async def run_team(
                     rnd["review"].update(diff_omitted=omitted[:REVIEW_LIST_MAX], diff_omitted_count=len(omitted))
 
             if v["passed"] and (rv is None or rv["approved"] is True):
+                if looks_left:
+                    looks_left -= 1
+                    last_round += 1
+                    changed = await look(rnd, since)
+                    if changed is None:
+                        break
+                    if changed:
+                        last_sig = None
+                        continue
                 out["status"] = "passed"
                 break
-            if r == max_rounds:
+            if r == last_round:
                 out["status"] = "max_rounds_reached"
                 break
             sig = _failure_signature(v, rv)

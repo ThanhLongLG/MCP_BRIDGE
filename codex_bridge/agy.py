@@ -42,6 +42,12 @@ NO_COMMANDS_EDIT = (
 )
 
 
+IMAGES = (
+    "\n\n## Images\nOpen each of these image files with your file viewing tool (not a shell command) and look at it "
+    "before you answer:\n"
+)
+
+
 def agy_args(model: str | None, effort: str | None) -> list[str]:
     """Cờ model / mức suy luận cho agy. Không có gì thì agy dùng mặc định của nó."""
     args = []
@@ -79,8 +85,10 @@ async def agy_exec(
     effort: str | None = None,
     writes: bool = False,
     resume: str | None = None,
+    images: list[str] | None = None,
 ) -> dict:
-    """`writes`: cho sửa file (`accept-edits`), lệnh vẫn bị chặn. `resume`: conversation_id để nối phiên."""
+    """`writes`: cho sửa file (`accept-edits`), lệnh vẫn bị chặn. `resume`: conversation_id để nối phiên.
+    `images`: ảnh trong dự án để agy tự mở xem, đường dẫn đã qua images.check."""
     cmd = [
         AGY_BIN,
         "--input-format=stream-json",
@@ -93,6 +101,8 @@ async def agy_exec(
         "-p=",
     ]
     header = NO_COMMANDS_EDIT if writes else NO_COMMANDS
+    if images:
+        prompt += IMAGES + "".join(f"- {p}\n" for p in images)
     stdin = json.dumps({"event": "user", "message": {"content": header + prompt}}, ensure_ascii=False) + "\n"
     try:
         code, stdout, stderr = await run(cmd, cwd, stdin_text=stdin, timeout=timeout)
