@@ -13,6 +13,7 @@ from pathlib import Path
 
 from .config import VERIFY_ALLOW, VERIFY_TAIL_LINES, VERIFY_TIMEOUT
 from .process import run, timed_out
+from .redact import redact
 from .workspace import save_log
 
 
@@ -64,6 +65,7 @@ async def run_verify(cmd: str, cwd: Path, timeout: int = VERIFY_TIMEOUT, label: 
         "passed": code == 0,
         "exit_code": code,
         "timed_out": is_timeout,
-        "output_tail": "\n".join(lines[-VERIFY_TAIL_LINES:]),
+        # Che trên đoạn dài hơn rồi mới cắt, để không cắt ngang một khoá nhiều dòng.
+        "output_tail": "\n".join(redact("\n".join(lines[-3 * VERIFY_TAIL_LINES:])).splitlines()[-VERIFY_TAIL_LINES:]),
         "log": save_log(cwd, label, full, ext="log"),
     }

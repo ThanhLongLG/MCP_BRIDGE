@@ -25,6 +25,7 @@ from pathlib import Path
 from .codex import check_model, check_session_id
 from .config import AGY_BIN, AGY_MODEL
 from .process import run, timed_out
+from .redact import redact
 
 
 # Gắn trước prompt gửi cho agy (tiếng Anh như mọi prompt gửi cho agent).
@@ -126,9 +127,9 @@ async def agy_exec(
     out = {
         "exit_code": 0 if ok else (code or 1),
         "session_id": res.get("conversation_id"),
-        "codex_report": response or "(agy không trả về câu trả lời)",
-        "errors": errors,
-        "stderr_tail": stderr[-2000:] if not ok else "",
+        "codex_report": redact(response) or "(agy không trả về câu trả lời)",
+        "errors": [redact(e) for e in errors],
+        "stderr_tail": redact(stderr[-4000:])[-2000:] if not ok else "",
         "engine": "agy",
     }
     if timed_out(code, stderr):

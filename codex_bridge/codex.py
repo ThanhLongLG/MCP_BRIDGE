@@ -10,6 +10,7 @@ from pathlib import Path
 from .config import CODEX_BIN, DEFAULT_EFFORT, DEFAULT_MODEL
 from .git import is_git_repo
 from .process import on_progress, run, timed_out
+from .redact import redact
 
 
 def parse_jsonl(stdout: str) -> tuple[str | None, list[str]]:
@@ -106,7 +107,7 @@ def describe_event(line: str, cwd: Path) -> str | None:
             return None
     except (ValueError, KeyError, TypeError, AttributeError):  # định dạng lạ: bỏ qua
         return None
-    text = " ".join(text.split())
+    text = redact(" ".join(text[: 20 * STEP_MAX].split()))  # che trước khi cắt, để không sót nửa đầu của khoá
     return text if len(text) <= STEP_MAX else text[: STEP_MAX - 1] + "…"
 
 
@@ -186,9 +187,9 @@ async def codex_exec(
     result = {
         "exit_code": code,
         "session_id": session_id or resume_session,
-        "codex_report": final or "(Codex không trả về báo cáo cuối)",
-        "errors": errors,
-        "stderr_tail": stderr[-2000:] if code != 0 else "",
+        "codex_report": redact(final) or "(Codex không trả về báo cáo cuối)",
+        "errors": [redact(e) for e in errors],
+        "stderr_tail": redact(stderr[-4000:])[-2000:] if code != 0 else "",
     }
     if usage := parse_usage(stdout):
         result["session_usage"] = usage

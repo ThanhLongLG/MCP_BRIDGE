@@ -19,6 +19,7 @@ from .config import DEFAULT_TIMEOUT, FILES_MAX, LOG_DIR_NAME, MAX_PARALLEL, MAX_
 from .git import branch_files, cap, changed_paths
 from .team import check_settings, run_team
 from .verify import parse_cmd
+from .redact import redact
 from .roles import RoleSetting, pick_engine, pick_settings
 from . import scope, viz
 from .workspace import brief, clip, save_log
@@ -133,7 +134,7 @@ async def run_parallel(
     run_id = await viz.run_start(cwd, "codex_run_parallel", f"{len(tasks)} việc song song")
     for t, _, branch in made:  # việc chưa tới lượt (vượt max_parallel) hiện "đang chờ"
         await viz.run_event(cwd, run_id, f"task-{wt.slug(t.name)}", t.name, "wait", branch=branch,
-                            task=clip(t.plan, viz.TASK_MAX))
+                            task=clip(redact(t.plan), viz.TASK_MAX))
 
     async def one(t: ParallelTask, path: Path, branch: str) -> dict:
         item = {"name": t.name, "branch": branch, "worktree": str(path)}

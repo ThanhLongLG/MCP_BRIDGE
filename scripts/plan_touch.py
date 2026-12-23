@@ -18,6 +18,13 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+try:
+    from codex_bridge.redact import redact
+except ImportError:  # script bị chép riêng ra ngoài repo: không che được khoá thì không ghi nội dung diff
+    def redact(text: str) -> str:
+        return ""
+
 PREFIX = "window.PLAN = "
 ACTIVITY_MAX = 30
 DIFF_MAX = 8000  # ký tự diff giữ lại cho mỗi file, để plan.js không phình to
@@ -139,7 +146,7 @@ def file_diff(root: Path, rel: str) -> dict | None:
         "minus": sum(ln.startswith("-") for ln in body),
         "new": new,
         "truncated": len(diff) > DIFF_MAX,
-        "diff": diff[:DIFF_MAX],
+        "diff": redact(diff[: 2 * DIFF_MAX])[:DIFF_MAX],
     }
 
 

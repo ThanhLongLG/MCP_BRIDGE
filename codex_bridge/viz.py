@@ -20,6 +20,7 @@ from pathlib import Path
 
 from .git import changed_paths, file_diffs, file_hashes, head_time, is_git_repo, tracked_files
 from .process import on_progress
+from .redact import redact
 from .workspace import _log_dir, clip
 
 PLAN_FILE = "plan.js"
@@ -235,7 +236,7 @@ async def record(cwd: Path, before: dict[str, str] | None, report: str, label: s
                     "file": p, "by": "codex", "label": label, "at": now, "why": _why(p, purposes),
                     "plus": sum(ln.startswith("+") for ln in body),
                     "minus": sum(ln.startswith("-") for ln in body),
-                    "new": new, "truncated": len(diff) > DIFF_MAX, "diff": diff[:DIFF_MAX],
+                    "new": new, "truncated": len(diff) > DIFF_MAX, "diff": redact(diff[: 2 * DIFF_MAX])[:DIFF_MAX],
                 }, head_ts)
                 plan["touched"] = [p] + [f for f in plan.get("touched", []) if f != p]
                 plan.setdefault("activity", []).insert(0, {"at": now, "file": p, "tool": f"Codex ({label})"})
@@ -310,6 +311,7 @@ async def run_start(root: Path, tool: str, title: str, task: str = "") -> str | 
     `task`: plan đã giao, để người xem trang biết agent đang làm việc gì.
     """
     run_id = f"{datetime.now():%Y%m%d-%H%M%S-%f}"
+    title, task = redact(title), redact(task)
     try:
         tree = await _tree(root)
         def apply(plan: dict) -> None:
@@ -332,6 +334,7 @@ async def run_event(root: Path, run_id: str | None, key: str, title: str, state:
     """Thêm hoặc cập nhật sự kiện `key`. state: running | ok | fail | warn."""
     if not run_id:
         return
+    detail, extra = redact(detail), {k: redact(v) for k, v in extra.items()}
     try:
         def apply(plan: dict) -> None:
             events = _run(plan, run_id).setdefault("events", [])
@@ -454,6 +457,7 @@ def title_of(text: str) -> str:
 async def run_end(root: Path, run_id: str | None, status: str, **extra) -> None:
     if not run_id:
         return
+    extra = {k: redact(v) for k, v in extra.items()}
     try:
         def apply(plan: dict) -> None:
             run = _run(plan, run_id)
