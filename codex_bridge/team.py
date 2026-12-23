@@ -154,7 +154,8 @@ async def run_team(
 
     seen_usage: dict[str | None, dict[str, int]] = {}  # số token cộng dồn mới nhất của từng phiên Codex
 
-    def record(role: Role, res: dict, engine: str) -> None:
+    def record(role: Role, res: dict, engine: str) -> dict[str, int] | None:
+        """Thêm một bước vào kết quả; trả số token của riêng lượt đó (None nếu không biết)."""
         log = save_log(cwd, f"{role.name}-{engine}-report" if engine != "codex" else f"{role.name}-report",
                        res["codex_report"])
         usage = None
@@ -174,6 +175,7 @@ async def run_team(
                 **({"stderr_tail": res["stderr_tail"]} if res["stderr_tail"] else {}),
             }
         )
+        return usage
 
     agy_off: set[str] = set()  # vai đã lỗi khi chạy agy: các lượt sau dùng Codex
 
@@ -243,14 +245,15 @@ async def run_team(
         await show(key, role.name, "running")
         async with viz.live(view_root, run_id, key):
             res = await codex_turn(role, prompt, m, e, resume, extra)
-        await show(key, role.name, "ok" if res["exit_code"] == 0 else "fail", clip(res["codex_report"], viz.DETAIL_MAX))
-        if writes:
-            if page := await viz.record(cwd, before, res["codex_report"], label, plan_root):
-                out["plan_view"] = page
         out["codex_calls"] += 1
         if res.get("session_id"):
             out["sessions"].setdefault(role.name, res["session_id"])
-        record(role, res, "codex")
+        usage = record(role, res, "codex")
+        await show(key, role.name, "ok" if res["exit_code"] == 0 else "fail", clip(res["codex_report"], viz.DETAIL_MAX),
+                   **({"usage": usage} if usage else {}))
+        if writes:
+            if page := await viz.record(cwd, before, res["codex_report"], label, plan_root):
+                out["plan_view"] = page
         if res["exit_code"] != 0:
             out["status"] = f"{role.name}_failed"
             return None

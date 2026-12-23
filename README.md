@@ -252,7 +252,7 @@ Mọi thứ tool trả về đều đi vào ngữ cảnh của Claude, nên brid
 - **Diff** quá 12.000 ký tự thì chỉ trả `diff_stat` (file nào đổi bao nhiêu dòng); Claude xem tiếp từng file bằng `paths`.
 - **Danh sách file** dài quá 100 thì bị cắt, kèm tổng số ở `<tên>_total` (ví dụ `changed_files_total`). Git lỗi hoặc quá giờ thì có `git_error`, không bị hiểu nhầm là "không có thay đổi".
 - **`codex_run_team`**: chỉ bước cuối và lần review cuối có `report` đầy đủ; các bước khác chỉ có `brief` (mục câu hỏi/lỗi của báo cáo). **`codex_run_parallel`**: mỗi việc trả `brief`.
-- **Số token Codex đã dùng** (khi Codex CLI có báo): `usage` của cả lần chạy và từng bước ở `codex_run_team`, của từng việc và tổng ở `codex_run_parallel`; `codex_run_plan` / `codex_followup` trả `session_usage`, là số **cộng dồn của cả phiên**. `cached_input_tokens` là phần nằm trong `input_tokens` được dùng lại từ cache. Trang plan view cũng hiện số này. Lượt Gemini không có số.
+- **Số token Codex đã dùng** (khi Codex CLI có báo): `usage` của cả lần chạy và từng bước ở `codex_run_team`, của từng việc và tổng ở `codex_run_parallel`; `codex_run_plan` / `codex_followup` trả `session_usage`, là số **cộng dồn của cả phiên**. `cached_input_tokens` là phần nằm trong `input_tokens` được dùng lại từ cache. Trang plan view hiện tổng của mỗi lần chạy và số của từng vai / từng việc khi chúng chạy xong (trừ `codex_followup`). Lượt Gemini không có số.
 - **Bản đầy đủ** luôn nằm trong `<dự án>/.codex-bridge/` (đường dẫn ở `report_log`, `plan_log`, `log`). Xem lại bằng `codex_history`. Log cũ được nén theo tháng vào `archive-YYYYMM.zip`.
 - **Diff và tiến độ chi tiết** không trả về cho Claude mà ghi ra trang [plan view](#xem-tiến-độ-bằng-hình-plan-view); tool chỉ thêm đường dẫn `plan_view`.
 

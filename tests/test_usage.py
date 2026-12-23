@@ -78,7 +78,10 @@ def test_team_does_not_count_a_resumed_session_twice(repo, monkeypatch):  # noqa
     assert out["status"] == "passed" and out["codex_calls"] == 4
     assert [s["usage"] for s in out["steps"]] == [u(100, 40, 10)] * 4
     assert out["usage"] == u(400, 160, 40)
-    assert _plan(repo)["runs"][0]["usage"] == out["usage"]  # người dùng xem được trên trang
+    shown = _plan(repo)["runs"][0]  # người dùng xem được trên trang: tổng, và riêng từng vai
+    assert shown["usage"] == out["usage"]
+    assert [(e["title"], e.get("usage")) for e in shown["events"] if e["title"] != "test"] == [
+        (s["role"], u(100, 40, 10)) for s in out["steps"]]
 
 
 def test_no_usage_keys_when_codex_reports_none(repo, monkeypatch):  # noqa: F811
@@ -96,6 +99,8 @@ def test_parallel_adds_up_every_task(repo, monkeypatch):  # noqa: F811
     out = asyncio.run(parallel.run_parallel(repo, tasks, commit=False))
     assert out["usage"] == u(200, 80, 20)
     assert [t.get("usage") for t in out["tasks"]] == [u(100, 40, 10), u(100, 40, 10), None]
+    shown = {e["title"]: e.get("usage") for e in _plan(repo)["runs"][0]["events"]}
+    assert shown == {"a": u(100, 40, 10), "b": u(100, 40, 10), "c": None}
 
 
 def test_followup_does_not_show_session_total_as_one_run(repo, monkeypatch):  # noqa: F811

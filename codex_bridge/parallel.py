@@ -195,7 +195,8 @@ async def run_parallel(
             item["elapsed_sec"] = round(time.monotonic() - started)
             ok = item["status"] in ("done", "passed")
             await viz.run_event(cwd, run_id, key, t.name, "ok" if ok else "fail",
-                                item.get("error") or item.get("brief", ""), branch=branch, status=item["status"])
+                                item.get("error") or item.get("brief", ""), branch=branch, status=item["status"],
+                                **({"usage": item["usage"]} if item.get("usage") else {}))
         return item
 
     try:  # từng việc đã tự bắt lỗi; còn lại là bị huỷ giữa chừng: vẫn đóng lần chạy trên trang

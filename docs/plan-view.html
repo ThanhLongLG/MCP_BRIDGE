@@ -93,6 +93,7 @@
         border: 2px solid var(--c); background: color-mix(in srgb, var(--c) 18%, var(--card)); }
   .ev.ok { --c: var(--done); } .ev.fail { --c: #ef4444; } .ev.warn { --c: var(--impact); }
   .ev.running { --c: var(--doing); animation: pulse 1.6s infinite; } .ev.wait { --c: var(--line); color: var(--muted); }
+  .ev .tk { margin-left: 6px; font-size: 11px; color: var(--muted); }
   .ev.sel { outline: 2px solid var(--text); outline-offset: 1px; }
   .evd { grid-column: 2; margin: 4px 0 2px; }
   .evd .h { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
@@ -380,6 +381,13 @@ function tokens(u) {
   const n = x => (Number(x) || 0).toLocaleString("vi-VN");
   return ` · ${n(u.input_tokens)} token đọc (${n(u.cached_input_tokens)} từ bộ nhớ đệm), ${n(u.output_tokens)} token viết`;
 }
+// Số gọn trên nút của từng vai / từng việc (đọc + viết); bấm mở nút để xem số chi tiết.
+function tokensShort(u) {
+  if (!u) return "";
+  const n = (Number(u.input_tokens) || 0) + (Number(u.output_tokens) || 0);
+  const f = x => x.toLocaleString("vi-VN", { maximumFractionDigits: 1 });
+  return `<span class="tk">${n < 1000 ? f(n) : n < 999950 ? f(n / 1000) + "k" : f(n / 1e6) + "tr"} token</span>`;
+}
 
 function runHtml(run, first) {
   const st = run.status || "running";
@@ -396,9 +404,9 @@ function runHtml(run, first) {
   });
   const body = [...rows].map(([r, evs]) => `<div class="rnd"><div class="rl">${esc(r)}</div><div class="chips2">` +
     evs.map((e, i) => `${i ? '<span class="to">→</span>' : ""}<button class="ev ${esc(e.state || "")}"
-        data-k="${esc(run.id + ":" + e.key)}">${EV_ICON[e.state] || ""} ${esc(e.title || e.key)}${e.verdict ? " · " + esc(e.verdict) : ""}</button>`).join("") +
+        data-k="${esc(run.id + ":" + e.key)}">${EV_ICON[e.state] || ""} ${esc(e.title || e.key)}${e.verdict ? " · " + esc(e.verdict) : ""}${tokensShort(e.usage)}</button>`).join("") +
     `</div>${evs.map(e => `<div class="evd" data-for="${esc(run.id + ":" + e.key)}" hidden>
-        <div class="h">${esc(e.title || "")}${e.cmd ? " · " + esc(e.cmd) : ""}${e.branch ? " · nhánh " + esc(e.branch) : ""} · ${esc(String(e.at || "").slice(11))}</div>
+        <div class="h">${esc(e.title || "")}${e.cmd ? " · " + esc(e.cmd) : ""}${e.branch ? " · nhánh " + esc(e.branch) : ""} · ${esc(String(e.at || "").slice(11))}${tokens(e.usage)}</div>
         ${taskHtml(run.id + ":" + e.key, e.task)}
         <pre>${esc(e.detail || (e.state === "running" ? "(đang chạy, chưa có báo cáo)" : e.state === "wait" ? "(đang chờ tới lượt)" : "(không có chi tiết)"))}</pre>
         ${liveHtml(e.live, 8)}</div>`).join("")}</div>`).join("");
