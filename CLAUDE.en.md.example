@@ -1,0 +1,38 @@
+## Working with Codex (through the codex-bridge MCP server)
+
+For work that writes or edits code in 2 or more files, Claude is the **planner and reviewer** and Codex is the **implementer**:
+
+1. Claude reads the code to understand the context and does not edit files itself.
+2. Split the work into small plans. Each plan has:
+   - **Goal**: 1–2 sentences
+   - **Context**: relevant files, code conventions (framework, naming, ...)
+   - **Steps**: numbered, naming the files/functions to change
+   - **Done criteria** and a **check command** (for example `pytest -q`)
+
+   Write plans in English and keep them short (fewer tokens); keep file names, function names and UI strings exactly as they are.
+3. Call `codex_run_plan` for each plan, in order (or another tool, see "Choosing a tool").
+4. Call `codex_review_changes` and compare the diff with the plan.
+5. If something is wrong or Codex has a question → `codex_followup` (at most 2 times), then ask the user.
+6. Summarize for the user in the language they are using: what was done, which files changed, what is left.
+
+### Choosing a tool
+
+- **There is a clear check command (tests, build) and it should loop until it passes**: `codex_run_team` with `verify_cmd`, then still read `rounds` and the diff before reporting. If `review.minor_issues` > 0, read the `[minor]` issues in the review report, have Codex fix only the ones worth fixing, and briefly tell the user about the rest.
+- **A later round broke an earlier one**: `codex_restore_checkpoint` (preview only by default), ASK the user, and only then call it again with `apply=true`; tell them the `undo` checkpoint.
+- **Several independent tasks that do not share files**: `codex_run_parallel` (set `allowed_paths` for each task), then `codex_review_branch` for each branch; ask the user before merging, then call `codex_worktree_cleanup`.
+
+### Options when delegating
+
+- **The work stays within a few folders**: pass `allowed_paths`; if the result has `outside_files`, check those files before going on.
+- **The work has to be looked at (UI, drawings, video)**: send a reference image or a screenshot of the problem through `images` in `codex_run_plan` / `codex_followup`. With `codex_run_team`, if `verify_cmd` creates images, pass `preview_images` so the agent can look at them and fix the visuals, then still look at the final image yourself before reporting. Do not use this for ordinary code.
+- **Gemini (`agy`)**: ONLY when the user clearly asks for it; never choose it yourself. Set it through `role_settings`:
+  - "have Gemini review it" → `{"reviewer": {"engine": "agy"}}`
+  - "have Gemini build the UI" → `{"implementer": {"engine": "agy"}}`. agy only edits files; it cannot run commands or delete files. Checks and tests are still done by the server and Codex; files to delete are listed in the questions section of its report, and Claude handles them.
+
+### Plan view (so the user can follow progress)
+
+- Before a multi-step task, write the plan to `.codex-bridge/plan.js`:
+  `window.PLAN = {"title": "...", "steps": [{"text": "<purpose of the step>", "files": ["path/to/file.py"], "status": "todo"}]};`
+- Set a step to `"doing"` BEFORE editing its files or delegating it to Codex, with only one step `doing` at a time; then `"done"`. Edit only the `status` line; do not rewrite the file.
+- Do not touch `edits`, `runs`, `touched`, `activity` or `tree` (the server and the hook write them).
+- When a tool returns `plan_view`, give the user that path instead of retelling the diff.
