@@ -56,11 +56,15 @@ def _size(f: Path) -> int:
 
 
 async def _write_tree(cwd: Path, tmp: str, cached: Path | None) -> str:
-    """Cây git của `cwd` lúc này. `cached`: index của lần chụp trước."""
+    """Cây git của `cwd` lúc này. `cached`: index của lần chụp trước.
+
+    Chép index phải giữ giờ sửa (copy2): git dựa vào giờ đó để biết file nào có thể đã đổi ngay sau khi chụp mà giờ
+    và kích thước vẫn như cũ, cần so nội dung. Giờ mới hơn làm git bỏ sót thay đổi đó.
+    """
     index = Path(tmp, "index")
     index.unlink(missing_ok=True)
     if cached:
-        shutil.copyfile(cached, index)
+        shutil.copy2(cached, index)
     env = {"GIT_INDEX_FILE": str(index)}
     await _git(cwd, "add", "-A", "--", ".", *_NOT_JUNK, env=env)
     return (await _git(cwd, "write-tree", env=env)).strip()
@@ -87,7 +91,7 @@ async def save(cwd: Path, ref: str | None) -> str:
         try:
             cache.parent.mkdir(parents=True, exist_ok=True)
             part = cache.with_name(f"{cache.name}.{uuid.uuid4().hex[:6]}")
-            shutil.copyfile(Path(tmp, "index"), part)
+            shutil.copy2(Path(tmp, "index"), part)  # giữ giờ sửa, xem _write_tree
             os.replace(part, cache)
         except OSError:  # chỉ để lần sau nhanh hơn
             pass
