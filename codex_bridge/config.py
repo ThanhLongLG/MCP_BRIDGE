@@ -10,7 +10,7 @@ from pathlib import Path
 CODEX_BIN = os.environ.get("CODEX_BIN") or shutil.which("codex") or "codex"
 # Model mặc định cho Codex (để trống = dùng model mặc định trong ~/.codex/config.toml)
 DEFAULT_MODEL = os.environ.get("CODEX_MODEL") or None
-# Antigravity CLI (agy, Gemini): dùng làm reviewer khi role_settings chọn engine="agy".
+# Antigravity CLI (agy, Gemini): dùng cho reviewer hoặc implementer khi role_settings chọn engine="agy".
 AGY_BIN = os.environ.get("AGY_BIN") or shutil.which("agy") or "agy"
 # Model cho agy, ví dụ gemini-4-carbon-medium (xem `agy models`). Để trống = mặc định của agy.
 AGY_MODEL = os.environ.get("AGY_MODEL") or None
