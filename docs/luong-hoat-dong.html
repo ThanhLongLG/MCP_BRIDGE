@@ -4,12 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Luồng codex-bridge</title>
-<meta name="claude:search" content="Trang giải thích luồng hoạt động của codex-bridge, một MCP server Python cho Claude lập kế hoạch và giao việc cho Codex CLI. Có sơ đồ tuần tự tương tác chia theo bước, phần mổ xẻ bên trong tool codex_run_plan, bảng các tool và danh sách những thứ cần cài. Giống sơ đồ sequence diagram kèm checklist cài đặt.">
+<meta name="claude:search" content="Trang giải thích luồng hoạt động của codex-bridge (tiếng Việt và tiếng Anh), một MCP server Python cho Claude lập kế hoạch và giao việc cho Codex CLI. Có sơ đồ tuần tự tương tác chia theo bước, phần mổ xẻ bên trong tool codex_run_plan, hai cách giao việc theo nhóm vai và song song, bảng 9 tool và danh sách những thứ cần cài.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600;800&display=swap" rel="stylesheet">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#fff,#04140d);--ink:light-dark(#111,#e9f4ee);--em:#00a86b;--emi:light-dark(#00804f,#3fd69a);--pink:light-dark(#ffd6e0,#4a2230);--pinki:light-dark(#111,#ffe3ea);--line:light-dark(#d8ddd9,#1f3a2e);--soft:light-dark(#f3f7f5,#0a2018)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+:root[lang=vi] [lang=en],:root[lang=en] [lang=vi]{display:none}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Schibsted Grotesk",system-ui,sans-serif;overflow-x:clip}
 .band{padding-block:clamp(28px,4vw,56px);padding-inline:max(5vw,16px)}
@@ -20,6 +21,10 @@ h3{margin:0 0 6px;font-size:18px}
 p{max-width:70ch;margin:0 0 12px}
 header{background:var(--em);color:#04140d}
 header p{font-size:18px}
+.lang{display:flex;gap:8px;margin-bottom:18px}
+.lang button{border-color:#04140d;color:#04140d}
+.lang button[aria-pressed=true]{background:#04140d;color:#fff}
+.lang button:focus-visible{outline-color:#04140d}
 pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere;font-family:ui-monospace,Consolas,monospace;font-size:.92em}
 pre{background:var(--soft);border:1px solid var(--line);padding:14px;border-radius:6px;margin:0}
 .flow{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:24px;align-items:start}
@@ -38,181 +43,286 @@ button:focus-visible{outline:3px solid var(--em);outline-offset:2px}
 .panel{background:var(--pink);color:var(--pinki);padding:20px;border-radius:6px}
 .panel ul{margin:8px 0 0;padding-left:20px}
 .nav{display:flex;gap:8px;margin-top:14px}
-.chain{display:grid;gap:6px;counter-reset:c}
-.chain div{display:grid;grid-template-columns:minmax(0,15em) minmax(0,1fr);gap:12px;padding:10px 12px;border-left:4px solid var(--em);background:var(--soft)}
+.chain{display:grid;gap:6px}
+.chain div{display:grid;grid-template-columns:minmax(0,17em) minmax(0,1fr);gap:12px;padding:10px 12px;border-left:4px solid var(--em);background:var(--soft)}
 @media(max-width:600px){.chain div{grid-template-columns:minmax(0,1fr);gap:2px}}
 .chain b{font-family:ui-monospace,Consolas,monospace;font-size:14px;font-weight:600}
 table{border-collapse:collapse;width:100%}
 th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
 th{font-size:14px}
+#tools td:first-child code{white-space:nowrap}
 .need{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px}
 .need div{padding:16px;border:2px solid var(--ink);border-radius:6px}
-.ok{color:var(--emi);font-weight:800}.no{color:light-dark(#c2185b,#ff8fb0);font-weight:800}
+.need p{margin:0}
+.need ol{margin:0;padding-left:20px}
 .warn{background:var(--ink);color:var(--bg)}
 .warn li{margin-bottom:8px;max-width:80ch}
 .warn code{color:var(--em)}
 @media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;font-weight:600}.stack td:empty{display:none}}
 </style>
-<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 </head>
 <body>
+<!-- Chữ tĩnh: viết hai phần tử lang="vi" / lang="en" cạnh nhau. Chữ do script vẽ: sửa cả hai mục trong D. -->
 <header class="band"><div class="in">
-<h1>codex-bridge: Claude là “sếp”, Codex là “thợ”</h1>
-<p>Một MCP server Python (<code>server.py</code>) đứng giữa. Claude đọc code và viết kế hoạch, server chuyển kế hoạch thành lệnh <code>codex exec</code>, Codex sửa file trong dự án, rồi Claude xem <code>git diff</code> để duyệt hoặc bắt sửa lại.</p>
+<div class="lang" role="group" aria-label="Ngôn ngữ / Language"><button data-lang="vi">Tiếng Việt</button><button data-lang="en">English</button></div>
+<h1 lang="vi">codex-bridge: Claude là “sếp”, Codex là “thợ”</h1>
+<h1 lang="en">codex-bridge: Claude is the lead, Codex is the builder</h1>
+<p lang="vi">Một MCP server Python (<code>server.py</code>) đứng giữa. Claude đọc code và viết kế hoạch, server chuyển kế hoạch thành lệnh <code>codex exec</code>, Codex sửa file trong dự án, rồi Claude xem <code>git diff</code> để duyệt hoặc bắt sửa lại.</p>
+<p lang="en">A Python MCP server (<code>server.py</code>) sits in the middle. Claude reads the code and writes a plan, the server turns the plan into a <code>codex exec</code> command, Codex edits files in the project, then Claude reads the <code>git diff</code> to accept it or ask for fixes.</p>
 </div></header>
 
 <section class="band"><div class="in">
-<h2>Luồng từng bước</h2>
-<div class="steps" id="steps" role="group" aria-label="Chọn bước"></div>
+<h2 lang="vi">Luồng từng bước</h2><h2 lang="en">Step by step</h2>
+<div class="steps" id="steps" role="group"></div>
 <div class="flow">
 <figure>
 <div class="scroll">
-<svg id="seq" viewBox="0 0 960 720" role="img" aria-label="Sơ đồ tuần tự: Bạn gửi yêu cầu cho Claude, Claude gọi codex_run_plan trên server.py, server chạy codex exec, Codex sửa dự án, server trả báo cáo và session_id, Claude review git diff và có thể gọi codex_followup, cuối cùng báo lại cho bạn." font-family="Schibsted Grotesk, system-ui, sans-serif"></svg>
+<svg id="seq" viewBox="0 0 960 720" role="img" font-family="Schibsted Grotesk, system-ui, sans-serif"></svg>
 </div>
-<figcaption>Năm “nhân vật” là năm cột dọc; mũi tên liền là lời gọi, mũi tên đứt là kết quả trả về. Bấm một bước để làm nổi phần đó.</figcaption>
+<figcaption lang="vi">Năm “nhân vật” là năm cột dọc; mũi tên liền là lời gọi, mũi tên đứt là kết quả trả về. Bấm một bước để làm nổi phần đó.</figcaption>
+<figcaption lang="en">The five actors are the five columns; solid arrows are calls, dashed arrows are results. Pick a step to highlight it.</figcaption>
 </figure>
 <div>
 <div class="panel" id="panel" aria-live="polite"></div>
-<div class="nav"><button id="prev">← Trước</button><button id="next">Sau →</button></div>
+<div class="nav"><button id="prev"><span lang="vi">← Trước</span><span lang="en">← Back</span></button><button id="next"><span lang="vi">Sau →</span><span lang="en">Next →</span></button></div>
 </div>
 </div>
 </div></section>
 
 <section class="band" style="background:var(--soft)"><div class="in">
-<h2>Bên trong một lần gọi <code>codex_run_plan</code></h2>
-<p>Đây là thứ server thực sự làm, theo đúng thứ tự trong code (<code>codex_bridge/tools.py</code> và <code>codex_bridge/codex.py</code>):</p>
+<h2 lang="vi">Bên trong một lần gọi <code>codex_run_plan</code></h2>
+<h2 lang="en">Inside one <code>codex_run_plan</code> call</h2>
+<p lang="vi">Đây là thứ server làm, theo đúng thứ tự trong code (<code>codex_bridge/tools.py</code> và <code>codex_bridge/codex.py</code>):</p>
+<p lang="en">What the server does, in the order of the code (<code>codex_bridge/tools.py</code> and <code>codex_bridge/codex.py</code>):</p>
 <div class="chain" id="chain"></div>
-<h3 style="margin-top:22px">Lệnh thật được chạy</h3>
-<pre><code>codex exec --json -o &lt;tmp&gt;/last_message.md --sandbox workspace-write [-m model] [--skip-git-repo-check] -
-# lần sửa tiếp:
-codex exec --json -o &lt;tmp&gt;/last_message.md --sandbox workspace-write resume &lt;session_id&gt; -</code></pre>
-<p style="margin-top:10px">Dấu <code>-</code> cuối nghĩa là đọc prompt từ stdin, tránh lỗi độ dài và dấu ngoặc của dòng lệnh Windows. <code>--json</code> cho ra từng sự kiện JSONL để lấy <code>thread_id</code>; <code>-o</code> ghi tin nhắn cuối (báo cáo) ra file.</p>
+<h3 style="margin-top:22px" lang="vi">Lệnh thật được chạy</h3>
+<h3 style="margin-top:22px" lang="en">The command that actually runs</h3>
+<pre><code>codex exec --json -o &lt;tmp&gt;/last_message.md --sandbox workspace-write [-m model] [-c model_reasoning_effort=…]
+           [--skip-git-repo-check] [resume &lt;session_id&gt;] [--image=…] -</code></pre>
+<p style="margin-top:10px" lang="vi">Dấu <code>-</code> cuối nghĩa là đọc prompt từ stdin, tránh lỗi độ dài và dấu ngoặc của dòng lệnh Windows. <code>--json</code> cho ra từng sự kiện JSONL để lấy <code>thread_id</code>; <code>-o</code> ghi tin nhắn cuối (báo cáo) ra file. <code>resume</code> chỉ có khi gọi <code>codex_followup</code> hoặc khi nhóm vai sửa tiếp.</p>
+<p style="margin-top:10px" lang="en">The final <code>-</code> means the prompt is read from stdin, which avoids Windows command-line length and quoting problems. <code>--json</code> prints JSONL events, used to get the <code>thread_id</code>; <code>-o</code> writes the last message (the report) to a file. <code>resume</code> is only there for <code>codex_followup</code> or when the team fixes its work.</p>
 </div></section>
 
 <section class="band"><div class="in">
-<h2>Bốn tool và một prompt Claude nhìn thấy</h2>
+<h2 lang="vi">Hai cách giao việc khác</h2><h2 lang="en">Two other ways to delegate</h2>
+<div class="need" id="ways"></div>
+</div></section>
+
+<section class="band" style="background:var(--soft)"><div class="in">
+<h2 lang="vi">Chín tool và một prompt Claude nhìn thấy</h2>
+<h2 lang="en">The nine tools and one prompt Claude sees</h2>
 <div class="scroll">
 <table class="stack">
-<thead><tr><th>Tool</th><th>Claude gửi</th><th>Server làm</th><th>Trả về</th></tr></thead>
+<thead id="toolhead"></thead>
 <tbody id="tools"></tbody>
 </table>
 </div>
 </div></section>
 
 <section class="band" style="background:var(--pink);color:var(--pinki)"><div class="in">
-<h2>Cần những gì để chạy</h2>
-<p>Đã kiểm tra trên máy này ngày 17/12/2026:</p>
+<h2 lang="vi">Cần những gì để chạy</h2><h2 lang="en">What you need</h2>
 <div class="need" id="need"></div>
-<h3 style="margin-top:22px">Lệnh cài (Windows, chạy trong thư mục codex-bridge)</h3>
-<p>Thay <code>&lt;thư mục dự án&gt;</code> bằng thư mục chứa các dự án Codex được phép sửa. <code>$PWD</code> tự lấy đường dẫn repo trên máy bạn.</p>
-<pre style="background:var(--bg);color:var(--ink)"><code>cd codex-bridge
-python -m venv .venv
+<h3 style="margin-top:22px" lang="vi">Lệnh cài (Windows PowerShell, chạy trong thư mục codex-bridge)</h3>
+<h3 style="margin-top:22px" lang="en">Setup commands (Windows PowerShell, inside the codex-bridge folder)</h3>
+<p lang="vi">Thay <code>&lt;projects&gt;</code> bằng thư mục chứa các dự án Codex được phép sửa. <code>$PWD</code> tự lấy đường dẫn repo trên máy bạn. macOS/Linux và Claude Desktop: xem README.</p>
+<p lang="en">Replace <code>&lt;projects&gt;</code> with the folder that holds the projects Codex may edit. <code>$PWD</code> fills in the repo path on your machine. macOS/Linux and Claude Desktop: see README.en.md.</p>
+<pre style="background:var(--bg);color:var(--ink)"><code>python -m venv .venv
 .venv\Scripts\pip install -r requirements.txt
 codex login
-claude mcp add codex-bridge --scope user -e CODEX_ALLOWED_ROOTS="&lt;thư mục dự án&gt;" -- "$PWD\.venv\Scripts\python.exe" "$PWD\server.py"
+claude mcp add codex-bridge --scope user -e CODEX_ALLOWED_ROOTS="&lt;projects&gt;" -- "$PWD\.venv\Scripts\python.exe" "$PWD\server.py"
 claude mcp list</code></pre>
 </div></section>
 
 <section class="band warn"><div class="in">
-<h2>Những điểm nên biết khi đọc code</h2>
+<h2 lang="vi">Những điểm nên biết</h2><h2 lang="en">Good to know</h2>
 <ul id="warn"></ul>
 </div></section>
 
 <script>
 {
-const L=[["Bạn",70],["Claude",250],["server.py",470],["Codex CLI",690],["Dự án",880]];
-const X=Object.fromEntries(L.map(([n,x])=>[n,x]));
-const M=[
-["Bạn","Claude","yêu cầu: “thêm xuất CSV…”",0],
-["Claude","Dự án","đọc code (không sửa)",0],
-["Claude","server.py","codex_run_plan(plan, dir)",1],
-["server.py","Dự án","ghi .codex-bridge/…-plan.md",1],
-["server.py","Codex CLI","codex exec – stdin: HEADER+plan",1],
-["Codex CLI","Dự án","sửa file, chạy test",2],
-["Codex CLI","server.py","JSONL (thread_id) + last_message",2,1],
-["server.py","Dự án","ghi …-report.md, git status",3],
-["server.py","Claude","báo cáo + session_id + file đổi",3,1],
-["Claude","server.py","codex_review_changes(dir)",4],
-["server.py","Dự án","git diff + file mới",4],
-["server.py","Claude","diff (≤ 40 000 ký tự)",4,1],
-["Claude","server.py","codex_followup(session_id, “sửa X”)",5],
-["server.py","Codex CLI","codex exec resume <id>",5],
-["Codex CLI","Dự án","sửa tiếp",5],
-["server.py","Claude","báo cáo mới + git status",5,1],
-["Claude","Bạn","tóm tắt tiếng Việt",6,1]
-];
-const S=[
+// Cột và mũi tên của sơ đồ: [từ, tới, bước, là kết quả trả về]. Nhãn nằm trong D[lang].msgs, cùng thứ tự.
+const X=[70,250,470,690,880];
+const M=[[0,1,0],[1,4,0],[1,2,1],[2,4,1],[2,3,1],[3,4,2],[3,2,2,1],[2,4,3],[2,1,3,1],[1,2,4],[2,4,4],[2,1,4,1],[1,2,5],[2,3,5],[3,4,5],[2,1,5,1],[1,0,6,1]];
+
+const D={
+vi:{
+title:"Luồng codex-bridge",all:"Tất cả",pick:"Chọn bước",loop:"lặp nếu sai, tối đa 2 lần",
+aria:"Sơ đồ tuần tự: Bạn gửi yêu cầu cho Claude, Claude gọi codex_run_plan trên server.py, server chạy codex exec, Codex sửa dự án, server trả báo cáo và session_id, Claude review git diff và có thể gọi codex_followup, cuối cùng báo lại cho bạn.",
+actors:["Bạn","Claude","server.py","Codex CLI","Dự án"],
+msgs:["yêu cầu: “thêm xuất CSV…”","đọc code (không sửa)","codex_run_plan(plan, dir)","ghi .codex-bridge/…-plan.md","codex exec – stdin: HEADER+plan","sửa file, chạy test","JSONL (thread_id) + last_message","ghi …-report.md, git status","báo cáo + session_id + file đổi","codex_review_changes(dir)","git diff + file mới","diff (≤ 12.000 ký tự)","codex_followup(session_id, “sửa X”)","codex exec resume &lt;id&gt;","sửa tiếp","báo cáo mới + file đổi","tóm tắt kết quả"],
+over:{t:"Toàn cảnh",d:"Trong luồng này Claude không gọi Codex trực tiếp. Mọi thứ đi qua server.py: chạy lệnh codex, chạy lệnh git, ghi log và trang tiến độ.",l:["Bước 1 đến 4: một lần giao việc","Bước 5 và 6: vòng duyệt và sửa","Bước 7: báo lại cho bạn"]},
+steps:[
 {t:"1. Lập kế hoạch",d:"Bạn nói việc cần làm. Claude tự đọc code bằng tool của chính nó (Read, Grep), không sửa gì, rồi chia việc thành các plan nhỏ.",l:["Plan gồm: mục tiêu, bối cảnh, các bước có tên file, tiêu chí xong, lệnh kiểm tra","Quy tắc này nằm trong CLAUDE.md.example và prompt plan_for_codex"]},
 {t:"2. Giao việc",d:"Claude gọi tool codex_run_plan. Server kiểm tra thư mục, lưu plan ra file, ghép PLAN_HEADER vào đầu rồi chạy codex exec, đưa prompt qua stdin.",l:["check_dir chặn thư mục ngoài CODEX_ALLOWED_ROOTS","PLAN_HEADER dặn Codex: làm đúng plan, không commit/push, báo cáo đúng 4 mục"]},
-{t:"3. Codex làm",d:"Codex chạy như một tiến trình con trong thư mục dự án, sandbox workspace-write: chỉ được sửa file trong dự án. Claude đứng chờ trong lúc này, tối đa 1800 giây.",l:["stdout là JSONL, mỗi dòng một sự kiện","Báo cáo cuối được ghi ra file tạm qua cờ -o"]},
-{t:"4. Trả kết quả",d:"Server lấy session_id từ sự kiện thread.started, đọc báo cáo, lưu báo cáo vào .codex-bridge, chạy git status và git diff --stat rồi trả hết cho Claude.",l:["session_id là chìa khoá để nhắn tiếp đúng phiên","Hết giờ thì tiến trình bị kill, exit_code = -1"]},
+{t:"3. Codex làm",d:"Codex chạy như một tiến trình con trong thư mục dự án, sandbox workspace-write: chỉ được sửa file trong dự án. Claude chờ trong lúc này, mặc định tối đa 1800 giây.",l:["stdout là JSONL, mỗi dòng một sự kiện; server đọc để ghi thao tác mới nhất ra trang plan view","Báo cáo cuối được ghi ra file tạm qua cờ -o"]},
+{t:"4. Trả kết quả",d:"Server lấy session_id từ sự kiện thread.started, lưu báo cáo vào .codex-bridge, chạy git status và git diff --stat rồi trả cho Claude.",l:["session_id là chìa khoá để nhắn tiếp đúng phiên","Báo cáo dài quá 2.000 ký tự thì bỏ khúc giữa, bản đầy đủ ở report_log","Hết giờ thì cả cây tiến trình bị dừng, kết quả có timed_out = true"]},
 {t:"5. Review",d:"Claude gọi codex_review_changes để lấy git diff và danh sách file mới chưa track, rồi đối chiếu với plan.",l:["Không phải git repo thì chỉ nhận ghi chú, Claude phải tự đọc file","Diff dài hơn max_chars (mặc định 12.000 ký tự) thì chỉ trả diff_stat; Claude xem tiếp từng file bằng paths"]},
 {t:"6. Sửa lại (vòng lặp)",d:"Nếu sai hoặc Codex có câu hỏi, Claude gọi codex_followup với session_id. Server chạy codex exec resume, Codex nhớ ngữ cảnh cũ. Quy trình khuyên tối đa 2 lần, sau đó hỏi bạn.",l:["Tin nhắn followup cũng được lưu vào .codex-bridge","Sau mỗi lần sửa có thể review lại (quay về bước 5)"]},
-{t:"7. Báo bạn",d:"Claude tóm tắt: đã làm gì, file nào đổi, còn gì chưa xong. Toàn bộ plan và báo cáo vẫn nằm trong .codex-bridge để bạn xem lại hoặc gọi codex_history.",l:["Thư mục .codex-bridge tự có .gitignore chứa *, nên không lẫn vào commit"]}
-];
-const svg=document.getElementById('seq');
+{t:"7. Báo bạn",d:"Claude tóm tắt: đã làm gì, file nào đổi, còn gì chưa xong. Plan và báo cáo vẫn nằm trong .codex-bridge để bạn xem lại hoặc gọi codex_history.",l:["Thư mục .codex-bridge tự có .gitignore chứa *, nên không lẫn vào commit"]}
+],
+chain:[
+["check_dir(working_dir)","Đổi thành đường dẫn tuyệt đối, báo lỗi nếu không tồn tại hoặc nằm ngoài CODEX_ALLOWED_ROOTS."],
+["model_args, images, scope","Kiểm tra model, mức suy luận, ảnh gửi kèm và allowed_paths trước khi tốn lượt Codex."],
+["save_log(cwd,'plan',plan)","Tạo .codex-bridge/ (kèm .gitignore *), ghi plan thành file YYYYMMDD-HHMMSS-plan.md, đã che khoá bí mật."],
+["viz.run_codex(…)","Ghi hash các file đang đổi và mở một lần chạy trên trang plan view."],
+["PLAN_HEADER + plan","Ghép lời dặn vai trò và mẫu báo cáo (Done, Files changed, Verification, Problems) vào đầu plan; có allowed_paths thì thêm giới hạn ở cuối."],
+["codex_exec(…)","Chạy tiến trình con, đẩy prompt qua stdin, chờ tối đa timeout_sec. Không phải git repo thì thêm --skip-git-repo-check."],
+["parse_jsonl(stdout)","Lấy thread_id từ thread.started, gom lỗi từ error và turn.failed; parse_usage lấy số token."],
+["last_message.md","Báo cáo cuối của Codex, được che khoá bí mật; thư mục tạm bị xoá ngay sau đó."],
+["viz.record(…)","Ghi diff của các file Codex vừa đổi ra trang plan view."],
+["save_log(cwd,'report',…)","Lưu báo cáo đầy đủ thành …-report.md, trả cho Claude bản rút gọn."],
+["git_summary(cwd)","git status --porcelain và git diff --stat, gộp vào kết quả trả cho Claude."]
+],
+ways:[
+["Nhóm chia vai: codex_run_team",["Implementer làm theo plan, tester viết test.","Server tự chạy verify_cmd (exit code 0 là đạt).","Đạt thì reviewer đọc diff, chỉ đọc.","Chưa đạt thì implementer sửa trong cùng phiên. Mặc định tối đa 3 vòng, 8 lượt agent."]],
+["Song song: codex_run_parallel",["Mỗi việc có một git worktree và nhánh codex/&lt;tên&gt; riêng, tạo từ HEAD.","Mặc định 2 việc chạy cùng lúc, tối đa 6 việc mỗi lần gọi.","Server commit kết quả lên từng nhánh, không bao giờ merge.","Claude xem bằng codex_review_branch và hỏi bạn trước khi merge."]]
+],
+head:["Tool","Claude gửi","Server làm","Trả về"],
+tools:[
+["codex_run_plan","plan, working_dir, sandbox, model, reasoning_effort, timeout_sec, allowed_paths, images","Lưu plan, chạy codex exec, lưu báo cáo, git status","exit_code, session_id, codex_report, errors, changed_files, đường dẫn log"],
+["codex_followup","session_id, message, working_dir và các tuỳ chọn như trên","Chạy codex exec resume trong cùng phiên","Giống trên (không có plan_log)"],
+["codex_review_changes","working_dir, paths, max_chars","git diff so với HEAD và danh sách file mới, lọc file rác","diff (hoặc null + diff_stat nếu quá dài), truncated, untracked_files"],
+["codex_history","working_dir, limit","Đọc các file .md mới nhất trong .codex-bridge","Tên file + 500 ký tự đầu"],
+["codex_run_team","goal, plan, working_dir, verify_cmd, quick_verify_cmd, max_rounds, role_settings…","Lặp implementer → test → reviewer tới khi đạt hoặc hết giới hạn","status, rounds, steps, checkpoint_start, usage"],
+["codex_restore_checkpoint","working_dir, checkpoint_ref, apply","Xem trước; apply=true thì chụp hiện trạng rồi đưa file về một mốc của codex_run_team","would_restore, would_delete; hoặc restored, undo, restored_files, deleted_files"],
+["codex_run_parallel","tasks, working_dir, max_parallel, commit…","Tạo worktree cho từng việc, chạy cùng lúc, commit lên nhánh riêng","tasks (status, branch, brief, files), overlapping_files, warnings"],
+["codex_review_branch","working_dir, branch, paths, max_chars","Diff của nhánh so với điểm tách khỏi HEAD","commits, files, diff (hoặc null + diff_stat)"],
+["codex_worktree_cleanup","working_dir, names, force","Gỡ worktree do bridge tạo, giữ nguyên nhánh","removed, skipped (kèm lý do)"],
+["plan_for_codex (prompt)","task, working_dir","Sinh sẵn đoạn hướng dẫn 6 bước","Văn bản prompt để Claude làm theo"]
+],
+need:[
+["Bắt buộc","Codex CLI, đã đăng nhập","Chạy codex login rồi thử codex exec \"say hi\". Mỗi lượt tốn hạn mức tài khoản của bạn. Không có trong PATH thì đặt CODEX_BIN."],
+["Bắt buộc","Python 3.10+","Cài thư viện từ requirements.txt (mcp[cli] từ 1.10, dưới 2) vào .venv."],
+["Bắt buộc","Đăng ký với Claude","claude mcp add cho Claude Code, hoặc sửa file cấu hình của Claude Desktop."],
+["Nên có","git","codex_run_plan vẫn chạy khi thiếu git, nhưng không có diff để review. Chạy song song, mốc quay lại và allowed_paths thì cần git."],
+["Nên đặt","CODEX_ALLOWED_ROOTS","Để trống thì Codex được làm ở bất kỳ thư mục nào Claude truyền vào."],
+["Tuỳ chọn","CLAUDE.md của dự án","Chép CLAUDE.md.example vào để Claude luôn theo quy trình này."],
+["Tuỳ chọn","Antigravity CLI (agy)","Chỉ cần khi bạn muốn Gemini làm reviewer hoặc implementer."]
+],
+warn:[
+"Claude chờ trong lúc Codex chạy: mỗi lượt có thể tới 30 phút (<code>CODEX_TIMEOUT_SEC</code>). Server báo tiến độ mỗi phút để Claude Code không huỷ lời gọi; bạn xem chi tiết ở trang <code>.codex-bridge/plan-view.html</code>.",
+"Nếu Codex đổi định dạng và không in sự kiện <code>thread.started</code>, kết quả có <code>warning</code>, <code>session_id</code> trống và không followup được cho lần đó.",
+"Server không cho chọn <code>danger-full-access</code>: chỉ có <code>read-only</code> và <code>workspace-write</code>. Đây là chủ ý an toàn.",
+"<code>verify_cmd</code> chạy ngoài sandbox, với quyền của bạn, trên code Codex vừa viết. Chỉ dùng trên dự án bạn sẵn sàng chạy test.",
+"<code>stderr</code> chỉ trả về khi exit code khác 0, và chỉ 2.000 ký tự cuối. Lỗi Codex báo qua JSONL luôn nằm trong <code>errors</code>."
+]},
+en:{
+title:"How codex-bridge works",all:"All",pick:"Pick a step",loop:"repeat if wrong, at most 2 times",
+aria:"Sequence diagram: you send a request to Claude, Claude calls codex_run_plan on server.py, the server runs codex exec, Codex edits the project, the server returns a report and session_id, Claude reviews the git diff and may call codex_followup, and finally reports back to you.",
+actors:["You","Claude","server.py","Codex CLI","Project"],
+msgs:["request: “add CSV export…”","read the code (no edits)","codex_run_plan(plan, dir)","write .codex-bridge/…-plan.md","codex exec – stdin: HEADER+plan","edit files, run tests","JSONL (thread_id) + last_message","write …-report.md, git status","report + session_id + changes","codex_review_changes(dir)","git diff + new files","diff (≤ 12,000 characters)","codex_followup(session_id, “fix X”)","codex exec resume &lt;id&gt;","more edits","new report + changed files","summary"],
+over:{t:"Overview",d:"In this flow Claude does not call Codex directly. Everything goes through server.py: it runs codex commands, runs git commands, and writes logs and the progress page.",l:["Steps 1 to 4: one delegation","Steps 5 and 6: the review and fix loop","Step 7: reporting back to you"]},
+steps:[
+{t:"1. Plan",d:"You say what you need. Claude reads the code with its own tools (Read, Grep), changes nothing, and splits the work into small plans.",l:["A plan has: goal, context, steps with file names, done criteria, check command","These rules are in CLAUDE.en.md.example and the plan_for_codex prompt"]},
+{t:"2. Delegate",d:"Claude calls codex_run_plan. The server checks the folder, saves the plan to a file, puts PLAN_HEADER in front and runs codex exec with the prompt on stdin.",l:["check_dir blocks folders outside CODEX_ALLOWED_ROOTS","PLAN_HEADER tells Codex to follow the plan, not commit or push, and report in 4 sections"]},
+{t:"3. Codex works",d:"Codex runs as a child process in the project folder, in the workspace-write sandbox: it may only edit files inside the project. Claude waits meanwhile, 1800 seconds at most by default.",l:["stdout is JSONL, one event per line; the server reads it to show the latest actions on the plan view page","The final report goes to a temporary file through the -o flag"]},
+{t:"4. Return the result",d:"The server takes the session_id from the thread.started event, saves the report in .codex-bridge, runs git status and git diff --stat, and returns the result to Claude.",l:["The session_id is the key to continuing the same session","Reports over 2,000 characters lose their middle; the full text is in report_log","On timeout the whole process tree is stopped and the result has timed_out = true"]},
+{t:"5. Review",d:"Claude calls codex_review_changes to get the git diff and the list of new untracked files, and compares them with the plan.",l:["Outside a git repo it only gets a note, and Claude has to read the files itself","If the diff is longer than max_chars (12,000 characters by default) only diff_stat is returned; Claude then reads file by file with paths"]},
+{t:"6. Fix (loop)",d:"If something is wrong or Codex has a question, Claude calls codex_followup with the session_id. The server runs codex exec resume and Codex remembers the context. The workflow suggests 2 times at most, then asking you.",l:["Followup messages are saved in .codex-bridge too","After each fix Claude can review again (back to step 5)"]},
+{t:"7. Report to you",d:"Claude summarizes what was done, which files changed and what is left. Plans and reports stay in .codex-bridge for you to read or list with codex_history.",l:["The .codex-bridge folder has its own .gitignore containing *, so it stays out of commits"]}
+],
+chain:[
+["check_dir(working_dir)","Makes the path absolute; fails if it does not exist or is outside CODEX_ALLOWED_ROOTS."],
+["model_args, images, scope","Checks the model, reasoning effort, attached images and allowed_paths before spending a Codex turn."],
+["save_log(cwd,'plan',plan)","Creates .codex-bridge/ (with a .gitignore of *) and writes the plan to YYYYMMDD-HHMMSS-plan.md with secrets masked."],
+["viz.run_codex(…)","Hashes the files that already differ and opens a run on the plan view page."],
+["PLAN_HEADER + plan","Puts the role instructions and report template (Done, Files changed, Verification, Problems) before the plan; with allowed_paths, adds the limit at the end."],
+["codex_exec(…)","Runs the child process, sends the prompt on stdin and waits up to timeout_sec. Outside a git repo it adds --skip-git-repo-check."],
+["parse_jsonl(stdout)","Takes thread_id from thread.started and collects errors from error and turn.failed; parse_usage reads the token counts."],
+["last_message.md","Codex's final report, with secrets masked; the temporary folder is deleted right after."],
+["viz.record(…)","Writes the diffs of the files Codex just changed to the plan view page."],
+["save_log(cwd,'report',…)","Saves the full report as …-report.md and returns a shortened one to Claude."],
+["git_summary(cwd)","git status --porcelain and git diff --stat, merged into the result."]
+],
+ways:[
+["Team of roles: codex_run_team",["The implementer follows the plan, the tester writes tests.","The server runs verify_cmd itself (exit code 0 means pass).","Once it passes, a read-only reviewer reads the diff.","If not, the implementer fixes it in the same session. By default at most 3 rounds and 8 agent turns."]],
+["Parallel: codex_run_parallel",["Each task gets its own git worktree and codex/&lt;name&gt; branch, created from HEAD.","2 tasks run at the same time by default, at most 6 tasks per call.","The server commits each result to its branch and never merges.","Claude reads them with codex_review_branch and asks you before merging."]]
+],
+head:["Tool","Claude sends","Server does","Returns"],
+tools:[
+["codex_run_plan","plan, working_dir, sandbox, model, reasoning_effort, timeout_sec, allowed_paths, images","Saves the plan, runs codex exec, saves the report, git status","exit_code, session_id, codex_report, errors, changed_files, log paths"],
+["codex_followup","session_id, message, working_dir and the same options as above","Runs codex exec resume in the same session","Same as above (no plan_log)"],
+["codex_review_changes","working_dir, paths, max_chars","git diff against HEAD and the list of new files, junk files filtered out","diff (or null + diff_stat if too long), truncated, untracked_files"],
+["codex_history","working_dir, limit","Reads the newest .md files in .codex-bridge","File name + first 500 characters"],
+["codex_run_team","goal, plan, working_dir, verify_cmd, quick_verify_cmd, max_rounds, role_settings…","Loops implementer → test → reviewer until it passes or hits a limit","status, rounds, steps, checkpoint_start, usage"],
+["codex_restore_checkpoint","working_dir, checkpoint_ref, apply","Previews; with apply=true, saves the current state, then returns files to a codex_run_team checkpoint","would_restore, would_delete; or restored, undo, restored_files, deleted_files"],
+["codex_run_parallel","tasks, working_dir, max_parallel, commit…","Creates a worktree per task, runs them together, commits each to its own branch","tasks (status, branch, brief, files), overlapping_files, warnings"],
+["codex_review_branch","working_dir, branch, paths, max_chars","Diff of the branch from where it left HEAD","commits, files, diff (or null + diff_stat)"],
+["codex_worktree_cleanup","working_dir, names, force","Removes worktrees created by the bridge, keeps the branches","removed, skipped (with the reason)"],
+["plan_for_codex (prompt)","task, working_dir","Produces a 6-step set of instructions","Prompt text for Claude to follow"]
+],
+need:[
+["Required","Codex CLI, logged in","Run codex login, then try codex exec \"say hi\". Every turn uses your account's quota. If it is not in PATH, set CODEX_BIN."],
+["Required","Python 3.10+","Install the libraries from requirements.txt (mcp[cli] from 1.10, below 2) into .venv."],
+["Required","Registration with Claude","claude mcp add for Claude Code, or edit the Claude Desktop config file."],
+["Recommended","git","codex_run_plan still works without git, but there is no diff to review. Parallel runs, checkpoints and allowed_paths need git."],
+["Recommended","CODEX_ALLOWED_ROOTS","If empty, Codex may work in any folder Claude passes in."],
+["Optional","The project's CLAUDE.md","Copy CLAUDE.en.md.example into it so Claude always follows this workflow."],
+["Optional","Antigravity CLI (agy)","Only needed if you want Gemini as reviewer or implementer."]
+],
+warn:[
+"Claude waits while Codex runs: one turn can take up to 30 minutes (<code>CODEX_TIMEOUT_SEC</code>). The server reports progress every minute so Claude Code does not cancel the call; details are on the <code>.codex-bridge/plan-view.html</code> page (in Vietnamese).",
+"If Codex changes its format and does not print a <code>thread.started</code> event, the result has a <code>warning</code>, <code>session_id</code> is empty and that run cannot be followed up.",
+"The server does not offer <code>danger-full-access</code>: only <code>read-only</code> and <code>workspace-write</code>. This is a deliberate safety choice.",
+"<code>verify_cmd</code> runs outside the sandbox, with your permissions, on code Codex has just written. Only use it on projects whose tests you are willing to run.",
+"<code>stderr</code> is returned only when the exit code is not 0, and only its last 2,000 characters. Errors Codex reports through JSONL are always in <code>errors</code>."
+]}
+};
+
+const $=id=>document.getElementById(id),svg=$('seq');
+const li=a=>a.map(x=>`<li>${x}</li>`).join('');
+let T=D.vi,cur=-1;
+
+function drawSeq(){
+const top=20,y0=110,gap=34,yEnd=y0+gap*(M.length-1)+40,fy=y0+gap*12-24,fh=gap*4+10;
 let h='<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>';
-const top=20,y0=110,gap=34,yEnd=y0+gap*(M.length-1)+40;
-h+=L.map(([n,x])=>`<line x1="${x}" y1="${top+44}" x2="${x}" y2="${yEnd}" stroke="currentColor" stroke-opacity=".3" stroke-dasharray="3 4"/><rect x="${x-62}" y="${top}" width="124" height="44" rx="6" fill="${n==='server.py'?'var(--em)':'var(--bg)'}" stroke="currentColor" stroke-width="2"/><text x="${x}" y="${top+28}" text-anchor="middle" font-size="15" font-weight="800" fill="${n==='server.py'?'#04140d':'currentColor'}">${n}</text>`).join('');
-const fy=y0+gap*12-24,fh=gap*4+10;
-h+=`<rect x="200" y="${fy}" width="740" height="${fh}" fill="none" stroke="currentColor" stroke-opacity=".5" stroke-dasharray="6 4" rx="6"/><text x="932" y="${fy+fh-6}" text-anchor="end" font-size="12" fill="currentColor" opacity=".8">lặp nếu sai, tối đa 2 lần</text>`;
-h+=M.map(([a,b,lab,s,ret],i)=>{const y=y0+gap*i,x1=X[a],x2=X[b],d=x2>x1?1:-1;return `<g class="msg" data-s="${s}" style="color:var(--ink)"><line x1="${x1+d*4}" y1="${y}" x2="${x2-d*4}" y2="${y}" stroke="currentColor" stroke-width="1.6" ${ret?'stroke-dasharray="6 4"':''} marker-end="url(#ah)"/><text x="${(x1+x2)/2}" y="${y-7}" text-anchor="middle" font-size="12.5" fill="currentColor">${lab}</text></g>`}).join('');
+h+=T.actors.map((n,i)=>{const x=X[i],on=i===2;return `<line x1="${x}" y1="${top+44}" x2="${x}" y2="${yEnd}" stroke="currentColor" stroke-opacity=".3" stroke-dasharray="3 4"/><rect x="${x-62}" y="${top}" width="124" height="44" rx="6" fill="${on?'var(--em)':'var(--bg)'}" stroke="currentColor" stroke-width="2"/><text x="${x}" y="${top+28}" text-anchor="middle" font-size="15" font-weight="800" fill="${on?'#04140d':'currentColor'}">${n}</text>`}).join('');
+h+=`<rect x="200" y="${fy}" width="740" height="${fh}" fill="none" stroke="currentColor" stroke-opacity=".5" stroke-dasharray="6 4" rx="6"/><text x="932" y="${fy+fh-6}" text-anchor="end" font-size="12" fill="currentColor" opacity=".8">${T.loop}</text>`;
+h+=M.map(([a,b,s,ret],i)=>{const y=y0+gap*i,x1=X[a],x2=X[b],d=x2>x1?1:-1;return `<g class="msg" data-s="${s}" style="color:var(--ink)"><line x1="${x1+d*4}" y1="${y}" x2="${x2-d*4}" y2="${y}" stroke="currentColor" stroke-width="1.6" ${ret?'stroke-dasharray="6 4"':''} marker-end="url(#ah)"/><text x="${(x1+x2)/2}" y="${y-7}" text-anchor="middle" font-size="12.5" fill="currentColor">${T.msgs[i]}</text></g>`}).join('');
 svg.innerHTML=h;
 svg.setAttribute('viewBox',`0 0 960 ${yEnd+10}`);
-const stepsEl=document.getElementById('steps'),panel=document.getElementById('panel');
-stepsEl.innerHTML='<button data-i="-1">Tất cả</button>'+S.map((s,i)=>`<button data-i="${i}">${s.t}</button>`).join('');
-let cur=-1;
-function show(i){cur=i;stepsEl.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.i===i));svg.classList.toggle('dim',i>=0);svg.querySelectorAll('.msg').forEach(g=>g.classList.toggle('on',+g.dataset.s===i));
-if(i<0){panel.innerHTML='<h3>Toàn cảnh</h3><p>Claude không bao giờ tự gọi Codex trực tiếp. Mọi thứ đi qua server.py, và server.py chỉ làm ba việc: chạy lệnh codex, chạy lệnh git, ghi file log.</p><ul><li>Bước 1 đến 4: một lần giao việc</li><li>Bước 5 và 6: vòng duyệt và sửa</li><li>Bước 7: báo lại cho bạn</li></ul>';return}
-const s=S[i];panel.innerHTML=`<h3>${s.t}</h3><p>${s.d}</p><ul>${s.l.map(x=>`<li>${x}</li>`).join('')}</ul>`}
-stepsEl.addEventListener('click',e=>{const b=e.target.closest('button');if(b)show(+b.dataset.i)});
-document.getElementById('prev').onclick=()=>show(Math.max(-1,cur-1));
-document.getElementById('next').onclick=()=>show(Math.min(S.length-1,cur+1));
-addEventListener('keydown',e=>{if(e.target.tagName==='INPUT')return;if(e.key==='ArrowRight')show(Math.min(S.length-1,cur+1));if(e.key==='ArrowLeft')show(Math.max(-1,cur-1))});
-show(-1);
+svg.setAttribute('aria-label',T.aria);
+}
 
-const C=[
-["check_dir(working_dir)","Đổi thành đường dẫn tuyệt đối, báo lỗi nếu không tồn tại hoặc nằm ngoài CODEX_ALLOWED_ROOTS."],
-["save_log(cwd,'plan',plan)","Tạo .codex-bridge/ (kèm .gitignore *), ghi plan thành file YYYYMMDD-HHMMSS-plan.md."],
-["PLAN_HEADER + plan","Ghép lời dặn vai trò và mẫu báo cáo (Done, Files changed, Verification, Problems) vào đầu plan."],
-["is_git_repo(cwd)","Chạy git rev-parse; nếu không phải repo thì thêm --skip-git-repo-check cho codex."],
-["run(cmd, stdin=prompt)","Mở tiến trình con async, đẩy prompt qua stdin, chờ tối đa timeout_sec rồi kill nếu quá giờ."],
-["parse_jsonl(stdout)","Đọc từng dòng JSON: lấy thread_id từ thread.started, gom lỗi từ error và turn.failed."],
-["đọc last_message.md","Báo cáo cuối của Codex; thư mục tạm bị xoá ngay sau đó."],
-["save_log(cwd,'report',…)","Lưu báo cáo thành …-report.md."],
-["git_summary(cwd)","git status --porcelain và git diff --stat, gộp vào kết quả trả cho Claude."]
-];
-document.getElementById('chain').innerHTML=C.map(([a,b])=>`<div><b>${a}</b><span>${b}</span></div>`).join('');
+function show(i){
+cur=i;
+$('steps').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.i===i));
+svg.classList.toggle('dim',i>=0);
+svg.querySelectorAll('.msg').forEach(g=>g.classList.toggle('on',+g.dataset.s===i));
+const s=i<0?T.over:T.steps[i];
+$('panel').innerHTML=`<h3>${s.t}</h3><p>${s.d}</p><ul>${li(s.l)}</ul>`;
+}
 
-const T=[
-["codex_run_plan","plan, working_dir, sandbox, model, timeout_sec","Lưu plan, chạy codex exec, lưu báo cáo, git status","exit_code, session_id, codex_report, errors, file đổi, đường dẫn log"],
-["codex_followup","session_id, message, working_dir, model","Chạy codex exec resume trong cùng phiên","Giống trên (không có plan_log)"],
-["codex_restore_checkpoint","working_dir, checkpoint_ref, apply","Xem trước; apply=true thì chụp hiện trạng rồi đưa file về một mốc của codex_run_team","restored, undo, restored_files, deleted_files"],
-["codex_review_changes","working_dir, paths, max_chars","git diff HEAD và git ls-files --others, lọc file rác","diff (hoặc null + diff_stat nếu quá dài), truncated, untracked_files, ignored_junk_files"],
-["codex_history","working_dir, limit","Đọc các file .md mới nhất trong .codex-bridge","Tên file + 500 ký tự đầu"],
-["plan_for_codex (prompt)","task, working_dir","Sinh sẵn đoạn hướng dẫn 6 bước","Văn bản prompt để Claude làm theo"]
-];
-document.getElementById('tools').innerHTML=T.map(r=>`<tr>${r.map((c,i)=>`<td>${i===0?`<code>${c}</code>`:c}</td>`).join('')}</tr>`).join('');
+function setLang(lang){
+T=D[lang];
+document.documentElement.lang=lang;
+document.title=T.title;
+document.querySelectorAll('[data-lang]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.lang===lang));
+$('steps').setAttribute('aria-label',T.pick);
+$('steps').innerHTML=`<button data-i="-1">${T.all}</button>`+T.steps.map((s,i)=>`<button data-i="${i}">${s.t}</button>`).join('');
+drawSeq();
+show(cur);
+$('chain').innerHTML=T.chain.map(([a,b])=>`<div><b>${a}</b><span>${b}</span></div>`).join('');
+$('ways').innerHTML=T.ways.map(([a,l])=>`<div><h3>${a}</h3><ol>${li(l)}</ol></div>`).join('');
+$('toolhead').innerHTML=`<tr>${T.head.map(x=>`<th>${x}</th>`).join('')}</tr>`;
+// data-l: tên cột, hiện trước từng ô khi màn hình hẹp.
+$('tools').innerHTML=T.tools.map(r=>`<tr>${r.map((c,i)=>`<td data-l="${T.head[i]}">${i?c:`<code>${c}</code>`}</td>`).join('')}</tr>`).join('');
+$('need').innerHTML=T.need.map(([s,a,b])=>`<div><h3>${s} · ${a}</h3><p>${b}</p></div>`).join('');
+$('warn').innerHTML=li(T.warn);
+}
 
-const N=[
-[1,"Codex CLI","Có sẵn tại AppData\\Local\\Programs\\OpenAI\\Codex\\bin\\codex, nằm trong PATH nên CODEX_BIN không cần đặt."],
-[2,"Đăng nhập Codex","Chưa kiểm tra. Chạy codex login rồi thử codex exec \"say hi\". Mỗi lần chạy tốn hạn mức tài khoản OpenAI."],
-[1,"Python 3.10+","Có Python 3.10.11, vừa đủ (code dùng kiểu str | None)."],
-[1,"git","Có. Không bắt buộc, nhưng thiếu git thì không có diff để review và không dễ hoàn tác."],
-[0,"Thư viện mcp","Chưa có .venv trong thư mục. Cần pip install -r requirements.txt (mcp[cli] 1.10 đến dưới 2)."],
-[0,"Đăng ký với Claude","claude mcp list chưa có codex-bridge. Cần claude mcp add như lệnh bên dưới."],
-[2,"CODEX_ALLOWED_ROOTS","Nên đặt. Để trống thì Codex được làm ở bất kỳ thư mục nào Claude truyền vào."],
-[2,"CLAUDE.md của dự án","Tuỳ chọn: chép CLAUDE.md.example vào để Claude luôn theo quy trình này."]
-];
-document.getElementById('need').innerHTML=N.map(([s,a,b])=>`<div><h3><span class="${s===1?'ok':s===0?'no':''}">${s===1?'Có':s===0?'Thiếu':'Nên làm'}</span> · ${a}</h3><p style="margin:0">${b}</p></div>`).join('');
+const go=d=>show(Math.min(T.steps.length-1,Math.max(-1,cur+d)));
+$('steps').addEventListener('click',e=>{const b=e.target.closest('button');if(b)show(+b.dataset.i)});
+$('prev').onclick=()=>go(-1);
+$('next').onclick=()=>go(1);
+addEventListener('keydown',e=>{if(e.key==='ArrowRight')go(1);if(e.key==='ArrowLeft')go(-1)});
 
-const W=[
-"Claude bị chặn trong lúc Codex chạy: một lần gọi có thể kéo dài tới 30 phút (CODEX_TIMEOUT_SEC). Không có tiến độ giữa chừng, chỉ có kết quả cuối.",
-"Nếu Codex không in sự kiện <code>thread.started</code>/<code>session.created</code> (đổi định dạng ở bản mới), session_id sẽ là None và followup không dùng được. Nên chạy thử một lần để chắc.",
-"Server không cho chọn <code>danger-full-access</code>: kiểu Literal chỉ có read-only và workspace-write. Đây là chủ ý an toàn.",
-"Lỗi và stderr chỉ trả về khi exit code khác 0, và chỉ 2000 ký tự cuối."
-];
-document.getElementById('warn').innerHTML=W.map(w=>`<li>${w}</li>`).join('');
+// Ngôn ngữ: ?lang=en trên địa chỉ, rồi tới lựa chọn lần trước, mặc định tiếng Việt.
+const KEY='codexBridgeLang';
+let saved=null;
+try{saved=localStorage.getItem(KEY)}catch{}
+document.querySelectorAll('[data-lang]').forEach(b=>b.onclick=()=>{setLang(b.dataset.lang);try{localStorage.setItem(KEY,b.dataset.lang)}catch{}});
+setLang([new URLSearchParams(location.search).get('lang'),saved].find(x=>x==='vi'||x==='en')||'vi');
 }
 </script>
 </body>
