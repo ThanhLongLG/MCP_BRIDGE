@@ -185,6 +185,29 @@ def test_repo_without_commits(tmp_path):
     assert (tmp_path / "a.txt").read_bytes() == b"1"
 
 
+def test_same_size_edit_in_the_same_second_as_the_checkpoint_is_seen(repo, monkeypatch):
+    """Git chỉ so nội dung khi giờ của index không muộn hơn giờ sửa file, nên chép index phải giữ nguyên giờ đó."""
+    _git(repo, "config", "core.trustctime", "false")  # ctime không giả được; để git chỉ dựa vào giờ sửa và kích thước
+    second = 1_700_000_000
+    write_tree = checkpoint._write_tree
+
+    async def in_that_second(cwd, tmp, cached):
+        tree = await write_tree(cwd, tmp, cached)
+        os.utime(Path(tmp, "index"), (second, second))
+        return tree
+
+    def edit(data: bytes) -> None:
+        (repo / "a.txt").write_bytes(data)
+        os.utime(repo / "a.txt", (second, second))
+
+    monkeypatch.setattr(checkpoint, "_write_tree", in_that_second)
+    edit(b"v1\n")
+    ref = _save(repo)
+    edit(b"v2\n")
+    assert _restore(repo, ref)["restored_files"] == ["a.txt"]
+    assert (repo / "a.txt").read_bytes() == b"v1\n"
+
+
 def test_hooks_in_the_repo_never_run(repo):
     hooks = repo / ".husky"
     hooks.mkdir()
